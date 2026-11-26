@@ -30,7 +30,31 @@ check(
   corrected.kind === 'hit' && corrected.corrected && corrected.display === 'coffee',
   corrected,
 )
+check(
+  'a spelling fix is labelled spelling',
+  corrected.kind === 'hit' && corrected.correction === 'spelling',
+  corrected,
+)
 check('autocorrect keeps the answer\'s tier', corrected.kind === 'hit' && corrected.tier === 'plankton')
+const caffeine = judge(hotIndex, 'caffeine')
+check(
+  'a synonym is accepted as a meaning match',
+  caffeine.kind === 'hit' &&
+    caffeine.corrected &&
+    caffeine.correction === 'meaning' &&
+    caffeine.display === 'coffee' &&
+    caffeine.tier === 'plankton',
+  caffeine,
+)
+const joe = judge(hotIndex, 'joe')
+check('short slang synonyms work too', joe.kind === 'hit' && joe.correction === 'meaning' && joe.display === 'coffee', joe)
+const cafeine = judge(hotIndex, 'cafeine')
+check(
+  'a typo of a synonym still becomes a meaning match',
+  cafeine.kind === 'hit' && cafeine.correction === 'meaning' && cafeine.display === 'coffee',
+  cafeine,
+)
+check('exact synonyms keep their own tier', judge(hotIndex, 'espresso').kind === 'hit' && !judge(hotIndex, 'espresso').corrected)
 const swapped = judge(hotIndex, 'cofefe')
 check(
   'a swapped pair counts as one typo',
@@ -50,8 +74,21 @@ check('short junk misses', judge(hotIndex, 'zq').kind === 'miss')
 const gem = judge(hotIndex, 'butter tea')
 check('gem scores pearl', gem.kind === 'hit' && gem.tier === 'pearl', gem)
 
+const sandwich = PROMPTS.find((p) => p.id === 'sandwich')!
+const jam = judge(buildIndex(sandwich), 'peanut butter and jam')
+check(
+  'a different name for the same food is a meaning match',
+  jam.kind === 'hit' &&
+    jam.corrected &&
+    jam.correction === 'meaning' &&
+    jam.display === 'peanut butter and jelly' &&
+    jam.tier === 'plankton',
+  jam,
+)
+
 const lang = PROMPTS.find((p) => p.id === 'programming-language')!
 const langIndex = buildIndex(lang)
+check('synonyms do not leak between prompts', judge(langIndex, 'caffeine').kind === 'miss')
 const c = judge(langIndex, 'c')
 const cpp = judge(langIndex, 'c++')
 check('c stays c', c.kind === 'hit' && c.tier === 'plankton', c)

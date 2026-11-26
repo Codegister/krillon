@@ -290,6 +290,9 @@ export default function Hub({ progress, today, onBegin, onEndless, onArchive, on
             <li>
               Every point sinks you <b>10 metres</b>. <b>700</b> is the trench floor.
             </li>
+            <li>
+              <b>Typos and near-synonyms are caught</b> and scored as the answer you meant.
+            </li>
             <li>Archive runs are practice. They never touch your daily score or streak.</li>
           </ul>
 

@@ -26,6 +26,204 @@ const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2
 const easeInOutSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3)
 
+/* ---------------------------------------------------------------- tier fx
+   The original draws these on a canvas; FATHOM uses small DOM particles so
+   the effects stay sharp at any pixel ratio. Timings and shapes follow the
+   original's client: 8/11 crossing fish over 1.3-2s, a 220ms red flash, a
+   chip-centred radial dim for Deep Cut, and 14/20 orbiting gold sprites. */
+
+const FISH_SVG =
+  '<svg viewBox="0 0 44 26" aria-hidden="true"><path d="M42 13C36 5 26 3 17 8L8 2l2 11-2 11 9-6c9 5 19 3 25-5Z" fill="currentColor"/><circle cx="35" cy="11" r="1.7" fill="#04101a"/></svg>'
+
+type Later = (fn: () => void, ms: number) => void
+type Alive = () => boolean
+
+const rand = (min: number, max: number) => min + Math.random() * (max - min)
+
+interface GemParticle {
+  el: HTMLSpanElement
+  ang: number
+  rad: number
+  w: number
+  ph: number
+}
+
+function makeFish(className: string): HTMLSpanElement {
+  const el = document.createElement('span')
+  el.className = className
+  el.setAttribute('aria-hidden', 'true')
+  el.innerHTML = FISH_SVG
+  return el
+}
+
+/** Too Clever: a school crosses the screen, alternating direction. */
+function spawnSwarm(layer: HTMLElement, width: number, height: number, later: Later, alive: Alive) {
+  const count = width < 700 ? 8 : 11
+  for (let i = 0; i < count; i++) {
+    if (!alive()) return
+    const el = makeFish('dive-swarm-fish')
+    layer.appendChild(el)
+
+    const right = i % 2 === 0
+    const from = right ? -70 : width + 70
+    const to = right ? width + 70 : -70
+    const flip = right ? 1 : -1
+    const y = height * 0.42 + rand(-130, 130)
+    const midY = height * 0.42 + rand(-30, 30)
+    const endY = y + rand(-60, 60)
+    const delay = 110 * i
+    const duration = rand(1300, 2000)
+
+    el.animate(
+      [
+        { transform: `translate(${from}px, ${y}px) scaleX(${flip})` },
+        {
+          transform: `translate(${(from + to) / 2}px, ${midY}px) scaleX(${flip}) rotate(${rand(-14, 14)}deg)`,
+          offset: 0.5,
+        },
+        { transform: `translate(${to}px, ${endY}px) scaleX(${flip})` },
+      ],
+      { duration, delay, easing: 'cubic-bezier(.45,.05,.55,.95)', fill: 'both' },
+    )
+
+    later(() => {
+      if (alive()) el.remove()
+    }, delay + duration + 100)
+  }
+}
+
+/** the original's screen flash: .42 opacity, fading over `fadeMs`, n times */
+function flashScreen(layer: HTMLElement, color: string, count: number, fadeMs: number, later: Later, alive: Alive) {
+  const pulse = (left: number) => {
+    if (!alive()) return
+    layer.style.transition = 'none'
+    layer.style.background = color
+    layer.style.opacity = '.42'
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!alive()) return
+        layer.style.transition = `opacity ${fadeMs}ms ease-out`
+        layer.style.opacity = '0'
+      })
+    })
+    if (left > 1) later(() => pulse(left - 1), 2.1 * fadeMs)
+  }
+  pulse(count)
+}
+
+/** short-lived sparks for Rare, Deep Cut, Schooler and the gem. */
+function spawnSparks(layer: HTMLElement, x: number, y: number, count: number, color: string, later: Later, alive: Alive) {
+  for (let i = 0; i < count; i++) {
+    if (!alive()) return
+    const el = document.createElement('i')
+    el.className = 'dive-spark'
+    el.style.setProperty('--sc', color)
+    el.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    layer.appendChild(el)
+
+    const angle = rand(0, Math.PI * 2)
+    const speed = rand(14, 92)
+    const dx = Math.cos(angle) * speed
+    const dy = Math.sin(angle) * speed * 0.6
+    const life = rand(380, 720)
+
+    el.animate(
+      [
+        { transform: `translate3d(${x}px, ${y}px, 0)`, opacity: 0.95 },
+        { transform: `translate3d(${x + dx}px, ${y + dy}px, 0)`, opacity: 0 },
+      ],
+      { duration: life, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'both' },
+    )
+
+    later(() => {
+      if (alive()) el.remove()
+    }, life + 60)
+  }
+}
+
+/** the gem's 14/20 gold sprites, orbiting the chip. */
+function createGems(layer: HTMLElement, count: number): GemParticle[] {
+  const gems: GemParticle[] = []
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('i')
+    el.className = 'dive-gem'
+    const size = Math.max(4, Math.round(rand(15, 28) * 0.3))
+    el.style.width = `${size}px`
+    el.style.height = `${size}px`
+    layer.appendChild(el)
+    gems.push({
+      el,
+      ang: rand(0, Math.PI * 2),
+      rad: rand(30, 78),
+      w: rand(0.7, 2.2) * (Math.random() < 0.5 ? -1 : 1),
+      ph: rand(0, 9),
+    })
+  }
+  return gems
+}
+
+function positionGems(gems: GemParticle[], cx: number, cy: number, seconds: number, dissolve: number) {
+  const scale = dissolve > 0 ? 0.62 * (1 + 7 * dissolve) : 1
+  const alpha = Math.max(0, 0.92 - 1.15 * dissolve)
+  for (const gem of gems) {
+    const angle = gem.ang + seconds * gem.w
+    const radius = gem.rad * scale
+    const x = cx + Math.cos(angle) * radius * 1.12
+    const y = cy + Math.sin(angle) * radius * 0.62 + 4 * Math.sin(2.2 * seconds + gem.ph)
+    gem.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`
+    gem.el.style.opacity = alpha.toFixed(2)
+  }
+}
+
+/** Schooler: six small fish gather around the landed answer. */
+function spawnRing(layer: HTMLElement, cx: number, cy: number, later: Later, alive: Alive) {
+  const offsets: [number, number][] = [
+    [-64, -26],
+    [-88, 10],
+    [64, -18],
+    [88, 18],
+    [-40, 34],
+    [44, 38],
+  ]
+  offsets.forEach(([dx, dy], i) => {
+    if (!alive()) return
+    const el = makeFish('dive-ring-fish')
+    el.style.left = '0'
+    el.style.top = '0'
+    layer.appendChild(el)
+
+    const flip = dx > 0 ? -1 : 1
+    const base = `translate(${cx + dx}px, ${cy + dy}px) translate(-50%, -50%) scaleX(${flip})`
+    const duration = 1800 + i * 90
+    el.animate(
+      [
+        { transform: `${base} translateY(0px)`, opacity: 0.9 },
+        { transform: `${base} translateY(6px)`, opacity: 0.9, offset: 0.45 },
+        { transform: `${base} translateY(0px)`, opacity: 0 },
+      ],
+      { duration, easing: 'ease-in-out', fill: 'both' },
+    )
+
+    later(() => {
+      if (alive()) el.remove()
+    }, duration + 80)
+  })
+}
+
+/** Deep Cut: a radial clear hole around the chip, like the original's dim. */
+function setDim(el: HTMLElement, x: number, y: number, radius: number) {
+  el.style.background = `radial-gradient(circle at ${x.toFixed(1)}px ${y.toFixed(1)}px, transparent ${radius}px, rgba(2,4,10,.72) ${radius + 90}px, rgba(2,4,10,.96) ${radius + 260}px)`
+}
+
+function stageCenter(el: HTMLElement, stage: HTMLElement | null): { x: number; y: number } {
+  const rect = el.getBoundingClientRect()
+  const base = stage?.getBoundingClientRect()
+  return {
+    x: rect.left - (base?.left ?? 0) + rect.width / 2,
+    y: rect.top - (base?.top ?? 0) + rect.height / 2,
+  }
+}
+
 /**
  * Durations and easings pulled from the original descent engine: a plankton
  * answer drifts down slowly, a gem plunges for nearly five seconds.
@@ -136,6 +334,15 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
   const camera = useRef(0)
   const lock = useRef(false)
   const scoreAnimating = useRef(false)
+  const flashRef = useRef<HTMLDivElement | null>(null)
+  const swarmRef = useRef<HTMLDivElement | null>(null)
+  const fxLayerRef = useRef<HTMLDivElement | null>(null)
+  const dimRef = useRef<HTMLDivElement | null>(null)
+  const fxTimers = useRef<number[]>([])
+  const fxGen = useRef(0)
+  const fxHoldRaf = useRef<number | null>(null)
+  const gemParticles = useRef<GemParticle[]>([])
+  const lastFxPoint = useRef<{ x: number; y: number } | null>(null)
 
   const indexes = useMemo(() => dive.prompts.map((p) => buildIndex(p)), [dive])
   const prompt = dive.prompts[round]
@@ -164,6 +371,13 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     const onResize = () => setFocusY(focusFor())
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      fxTimers.current.forEach((id) => window.clearTimeout(id))
+      if (fxHoldRaf.current !== null) cancelAnimationFrame(fxHoldRaf.current)
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -282,9 +496,36 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     requestAnimationFrame(step)
   }
 
+  function later(fn: () => void, ms: number) {
+    const id = window.setTimeout(fn, ms)
+    fxTimers.current.push(id)
+    return id
+  }
+
+  /** remove every transient effect before the next round or a new dive */
+  function clearFx() {
+    fxGen.current += 1
+    fxTimers.current.forEach((id) => window.clearTimeout(id))
+    fxTimers.current = []
+    if (fxHoldRaf.current !== null) {
+      cancelAnimationFrame(fxHoldRaf.current)
+      fxHoldRaf.current = null
+    }
+    gemParticles.current = []
+    fxLayerRef.current?.replaceChildren()
+    swarmRef.current?.replaceChildren()
+    if (flashRef.current) {
+      flashRef.current.style.transition = 'none'
+      flashRef.current.style.opacity = '0'
+    }
+    dimRef.current?.classList.remove('on')
+    lastFxPoint.current = null
+  }
+
   function startDescent(result: RoundResult) {
     if (lock.current) return
     lock.current = true
+    clearFx()
     const start = roundAnchor
     const end = start + (result.tier ? result.score * METRES_PER_POINT : 40)
     const lines = result.tier
@@ -303,9 +544,65 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     if (!descent) return
     const { result, start, end, lines } = descent
     const cfg = DESCENT[result.tier ?? 'miss']
-    const duration = prefersReducedMotion() ? 1 : cfg.dur
+    const reduced = prefersReducedMotion()
+    const duration = reduced ? 1 : cfg.dur
     const began = performance.now()
     let raf = 0
+
+    const stage = stageRef.current
+    const width = stage?.clientWidth ?? window.innerWidth
+    const height = stage?.clientHeight ?? window.innerHeight
+    const gen = ++fxGen.current
+    const alive = () => gen === fxGen.current
+    const chipStart = chipRef.current ? stageCenter(chipRef.current, stage) : { x: width / 2, y: focusY - 180 }
+    lastFxPoint.current = chipStart
+
+    if (!reduced && result.tier) {
+      const flashEl = flashRef.current
+      const swarmEl = swarmRef.current
+      const fxEl = fxLayerRef.current
+      const dimEl = dimRef.current
+      switch (result.tier) {
+        case 'tooclever':
+          if (flashEl) flashScreen(flashEl, 'rgba(255,159,67,.7)', 3, 130, later, alive)
+          if (swarmEl) spawnSwarm(swarmEl, width, height, later, alive)
+          break
+        case 'rare':
+          if (flashEl) flashScreen(flashEl, 'rgba(255,82,82,.4)', 1, 220, later, alive)
+          if (fxEl) spawnSparks(fxEl, chipStart.x, chipStart.y, 10, TIERS.rare.color, later, alive)
+          break
+        case 'deepcut':
+          if (dimEl) {
+            setDim(dimEl, chipStart.x, chipStart.y, 66)
+            dimEl.classList.add('on')
+          }
+          break
+        case 'pearl':
+          if (flashEl) flashScreen(flashEl, 'rgba(255,209,102,.45)', 1, 180, later, alive)
+          if (fxEl) {
+            gemParticles.current = createGems(fxEl, width < 700 ? 14 : 20)
+            positionGems(gemParticles.current, chipStart.x, chipStart.y, 0, 0)
+          }
+          break
+      }
+    }
+
+    const holdGems = (point: { x: number; y: number }) => {
+      const started = performance.now()
+      const step = (t: number) => {
+        if (!alive()) return
+        const p = Math.min(1, (t - started) / 1500)
+        positionGems(gemParticles.current, point.x, point.y, (t - began) / 1000, p)
+        if (p < 1) {
+          fxHoldRaf.current = requestAnimationFrame(step)
+        } else {
+          gemParticles.current.forEach((gem) => gem.el.remove())
+          gemParticles.current = []
+          fxHoldRaf.current = null
+        }
+      }
+      fxHoldRaf.current = requestAnimationFrame(step)
+    }
 
     const finish = () => {
       camera.current = end
@@ -315,6 +612,41 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
       setResults((prev) => [...prev, result])
       playSound(result.tier ? 'hit' : 'miss', !sound)
       countScore(score + result.score, result.tier === 'pearl')
+
+      const point = lastFxPoint.current ?? { x: width / 2, y: focusY - 40 }
+      if (!reduced && result.tier) {
+        const flashEl = flashRef.current
+        const fxEl = fxLayerRef.current
+        const dimEl = dimRef.current
+        switch (result.tier) {
+          case 'tooclever':
+            if (flashEl) flashScreen(flashEl, 'rgba(255,159,67,.6)', 2, 130, later, alive)
+            if (fxEl) spawnSparks(fxEl, point.x, point.y, 18, TIERS.tooclever.color, later, alive)
+            break
+          case 'rare':
+            if (flashEl) flashScreen(flashEl, 'rgba(255,82,82,.45)', 1, 240, later, alive)
+            if (fxEl) spawnSparks(fxEl, point.x, point.y, 22, TIERS.rare.color, later, alive)
+            break
+          case 'deepcut':
+            if (dimEl) setDim(dimEl, point.x, point.y, 200)
+            if (fxEl) spawnSparks(fxEl, point.x, point.y, 18, TIERS.deepcut.color, later, alive)
+            later(() => {
+              if (alive() && dimEl) dimEl.classList.remove('on')
+            }, 2300)
+            break
+          case 'schooler':
+            if (fxEl) {
+              spawnRing(fxEl, point.x, point.y, later, alive)
+              spawnSparks(fxEl, point.x, point.y, 16, TIERS.schooler.color, later, alive)
+            }
+            break
+          case 'pearl':
+            if (flashEl) flashScreen(flashEl, 'rgba(255,209,102,.35)', 1, 220, later, alive)
+            if (fxEl) spawnSparks(fxEl, point.x, point.y, 18, TIERS.pearl.color, later, alive)
+            holdGems(point)
+            break
+        }
+      }
     }
 
     const frame = (t: number) => {
@@ -343,6 +675,19 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
         chipRef.current.style.transform = `translate3d(calc(-50% + ${x.toFixed(2)}px), ${
           PX_PER_METRE * chipDepth
         }px, 0) rotate(${rot.toFixed(2)}deg)`
+      }
+
+      if (!reduced && result.tier) {
+        const chip = chipRef.current
+        if (chip) {
+          const point = stageCenter(chip, stage)
+          lastFxPoint.current = point
+          if (result.tier === 'pearl' && gemParticles.current.length) {
+            positionGems(gemParticles.current, point.x, point.y, (t - began) / 1000, 0)
+          } else if (result.tier === 'deepcut' && dimRef.current) {
+            setDim(dimRef.current, point.x, point.y, 66)
+          }
+        }
       }
 
       if (depthRef.current) depthRef.current.textContent = Math.round(cam).toLocaleString()
@@ -382,10 +727,12 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
       score: TIERS[verdict.tier].score,
       msLeft: deadline ? Math.max(0, deadline - Date.now()) : 0,
       corrected: verdict.corrected,
+      correction: verdict.correction,
     })
   }
 
   function advance() {
+    clearFx()
     const next = round + 1
     if (next >= total) {
       settleCamera(metres)
@@ -509,7 +856,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
 
         {descent?.result.tier && (
           <div
-            className="dive-chip"
+            className={`dive-chip${descent.result.tier === 'pearl' ? ' gold' : ''}`}
             ref={chipRef}
             aria-hidden="true"
             style={
@@ -544,11 +891,19 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
             <p className="tsub">
               {landed.tier ? TIERS[landed.tier].blurb : 'the clock beat you to it. nothing lost but time.'}
             </p>
-            {landed.corrected && <p className="tauto">AUTOCORRECTED FROM “{landed.raw.toUpperCase()}”</p>}
+            {landed.corrected && (
+              <p className="tauto">
+                {landed.correction === 'meaning' ? 'MEANING MATCH' : 'AUTOCORRECTED'} FROM “{landed.raw.toUpperCase()}”
+              </p>
+            )}
           </div>
         )}
       </div>
 
+      <div className="dive-dim" ref={dimRef} aria-hidden="true" />
+      <div className="dive-swarm" ref={swarmRef} aria-hidden="true" />
+      <div className="dive-fx" ref={fxLayerRef} aria-hidden="true" />
+      <div className="dive-flash" ref={flashRef} aria-hidden="true" />
       <div className="dive-shade" aria-hidden="true" />
       <div className="dive-wash" aria-hidden="true" />
 
@@ -704,7 +1059,11 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
                   <span className="recap-answer">
                     {r.tier ? r.answer : 'miss'}
                     {r.tier && <em style={{ color: TIERS[r.tier].color }}>{TIERS[r.tier].name}</em>}
-                    {r.corrected && <small className="recap-fixed">autocorrected</small>}
+                    {r.corrected && (
+                      <small className="recap-fixed">
+                        {r.correction === 'meaning' ? 'meaning match' : 'autocorrected'}
+                      </small>
+                    )}
                   </span>
                   <span className="recap-points">{r.score}</span>
                 </li>

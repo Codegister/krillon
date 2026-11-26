@@ -1,4 +1,5 @@
 import type { Prompt } from '../data/types'
+import { SYNONYM_GROUPS } from '../data/synonyms'
 import type { TierId } from './tiers'
 
 /**
@@ -8,6 +9,8 @@ import type { TierId } from './tiers'
  *  - any alias of an answer scores
  *  - an answer a letter or two off an accepted answer (or one of its aliases)
  *    is autocorrected into that answer and scores, exactly as the original does
+ *  - a word that means the same thing as an accepted answer scores too, marked
+ *    as a meaning match rather than a spelling correction
  *  - an answer that is not close to anything is a miss ("no echo"), which costs
  *    time but no points
  *
@@ -44,6 +47,22 @@ export function singular(word: string): string {
   if (s.endsWith('s') && !s.endsWith('ss') && !s.endsWith('us') && !s.endsWith('is')) return s.slice(0, -1)
   return s
 }
+
+/** every term a given term can stand in for, across all meaning groups */
+const SYNONYMS = (() => {
+  const map = new Map<string, string[]>()
+  for (const group of SYNONYM_GROUPS) {
+    const terms = [...new Set(group.map(normalize).filter(Boolean))]
+    for (const term of terms) {
+      const list = map.get(term) ?? []
+      for (const other of terms) {
+        if (other !== term && !list.includes(other)) list.push(other)
+      }
+      map.set(term, list)
+    }
+  }
+  return map
+})()
 
 /**
  * Optimal-string-alignment Damerau–Levenshtein distance: inserting, deleting,
@@ -104,29 +123,60 @@ export interface Entry {
 
 export interface Index {
   keys: Map<string, Entry>
+  /**
+   * Synonyms of this prompt's accepted answers. A hit here is accepted, but
+   * labelled as a meaning match; real answers always win first.
+   */
+  soft: Map<string, Entry>
   /** longest key, used to skip hopeless comparisons */
   longest: number
 }
 
 export function buildIndex(prompt: Prompt): Index {
   const keys = new Map<string, Entry>()
+  const soft = new Map<string, Entry>()
+
+  const addKey = (key: string, entry: Entry) => {
+    if (key && !keys.has(key)) keys.set(key, entry)
+  }
+
   for (const [tier, list] of Object.entries(prompt.answers) as [TierId, string[]][]) {
     for (const raw of list) {
       const aliases = raw.split('|').map((a) => a.trim()).filter(Boolean)
       const display = aliases[0]
+      const entry: Entry = { tier, display }
       for (const alias of aliases) {
         const base = normalize(alias)
         if (!base) continue
-        if (!keys.has(base)) keys.set(base, { tier, display })
+        addKey(base, entry)
         const trimmed = singular(base)
-        if (trimmed !== base && !keys.has(trimmed)) keys.set(trimmed, { tier, display })
+        if (trimmed !== base) addKey(trimmed, entry)
       }
     }
   }
+
+  /*
+   * Meaning aliases are prompt-local. "java" can stand in for coffee this
+   * round, but it is never added as a real key, and it never displaces an
+   * answer or alias that the prompt already accepts (those keep their tier).
+   */
+  for (const [key, entry] of [...keys]) {
+    const group = SYNONYMS.get(key)
+    if (!group) continue
+    for (const member of group) {
+      for (const form of [member, singular(member)]) {
+        if (!form || keys.has(form) || soft.has(form)) continue
+        soft.set(form, entry)
+      }
+    }
+  }
+
   let longest = 0
-  for (const k of keys.keys()) longest = Math.max(longest, k.length)
-  return { keys, longest }
+  for (const k of [...keys.keys(), ...soft.keys()]) longest = Math.max(longest, k.length)
+  return { keys, soft, longest }
 }
+
+export type Correction = 'spelling' | 'meaning'
 
 export type Verdict =
   | {
@@ -134,8 +184,10 @@ export type Verdict =
       tier: TierId
       /** the accepted answer, which may differ from what was typed */
       display: string
-      /** true when the guess was autocorrected into this answer */
+      /** true when the guess was corrected into this answer */
       corrected: boolean
+      /** why it was corrected: a typo or a synonym */
+      correction?: Correction
     }
   | { kind: 'miss' }
 
@@ -155,24 +207,45 @@ export function judge(index: Index, raw: string): Verdict {
     return { kind: 'hit', tier: singularHit.tier, display: singularHit.display, corrected: false }
   }
 
-  // Autocorrect needs something to work with.
+  // A synonym is a meaning match, not a typo. This also runs before the
+  // length guard, so short slang like "joe" works.
+  const softExact = index.soft.get(n) ?? (trimmed !== n ? index.soft.get(trimmed) : undefined)
+  if (softExact) {
+    return {
+      kind: 'hit',
+      tier: softExact.tier,
+      display: softExact.display,
+      corrected: true,
+      correction: 'meaning',
+    }
+  }
+
+  // Spelling autocorrect needs something to work with.
   if (n.length < 4) return MISS
 
-  let best: { key: string; entry: Entry; distance: number; prefix: number } | null = null
-  for (const [key, entry] of index.keys) {
-    if (Math.abs(key.length - n.length) > 2) continue
-    const tolerance = Math.min(toleranceFor(n.length), toleranceFor(key.length))
-    if (tolerance === 0) continue
-    const distance = editDistance(n, key)
-    if (distance === 0 || distance > tolerance) continue
-    const prefix = sharedPrefix(n, key)
-    if (
-      !best ||
-      distance < best.distance ||
-      (distance === best.distance && prefix > best.prefix) ||
-      (distance === best.distance && prefix === best.prefix && key < best.key)
-    ) {
-      best = { key, entry, distance, prefix }
+  let best: { key: string; entry: Entry; distance: number; prefix: number; meaning: boolean } | null = null
+  const sources = [
+    { map: index.keys, meaning: false },
+    { map: index.soft, meaning: true },
+  ]
+  for (const source of sources) {
+    for (const [key, entry] of source.map) {
+      if (Math.abs(key.length - n.length) > 2) continue
+      const tolerance = Math.min(toleranceFor(n.length), toleranceFor(key.length))
+      if (tolerance === 0) continue
+      const distance = editDistance(n, key)
+      if (distance === 0 || distance > tolerance) continue
+      const prefix = sharedPrefix(n, key)
+      if (
+        !best ||
+        distance < best.distance ||
+        // at the same distance a real answer beats a synonym
+        (distance === best.distance && best.meaning && !source.meaning) ||
+        (distance === best.distance && best.meaning === source.meaning && prefix > best.prefix) ||
+        (distance === best.distance && best.meaning === source.meaning && prefix === best.prefix && key < best.key)
+      ) {
+        best = { key, entry, distance, prefix, meaning: source.meaning }
+      }
     }
   }
 
@@ -180,7 +253,13 @@ export function judge(index: Index, raw: string): Verdict {
   // the result, so a near miss like "cofee" scores as coffee rather than
   // asking the player to send it again.
   if (best) {
-    return { kind: 'hit', tier: best.entry.tier, display: best.entry.display, corrected: true }
+    return {
+      kind: 'hit',
+      tier: best.entry.tier,
+      display: best.entry.display,
+      corrected: true,
+      correction: best.meaning ? 'meaning' : 'spelling',
+    }
   }
 
   return MISS
