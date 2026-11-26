@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { buildIndex, judge } from '../lib/answers'
 import type { Dive } from '../lib/dive'
 import { prettyDate } from '../lib/dive'
 import { playSound } from '../lib/sfx'
 import type { BuddyId, DiveRecord, RoundResult } from '../lib/storage'
-import { MAX_DAY_SCORE, METRES_PER_POINT, TIERS, bandFor } from '../lib/tiers'
+import { LANDMARKS, MAX_DAY_SCORE, METRES_PER_POINT, TIERS, TIER_ORDER, ZONES, bandFor } from '../lib/tiers'
+import type { TierId } from '../lib/tiers'
 import Buddy from './Buddy'
 import DepthRail from './DepthRail'
 import Scene from './Scene'
@@ -13,6 +15,30 @@ const PREVIEW_MS = 3000
 const ANSWER_MS = 25_000
 const DIAL_R = 20
 const DIAL_C = 2 * Math.PI * DIAL_R
+
+/** the original's world is 2 px per metre and about 7,400 m tall */
+const PX_PER_METRE = 2
+const WORLD_HEIGHT = 14_800
+
+const TIER_IDS = TIER_ORDER
+
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+const easeInOutSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3)
+
+/**
+ * Durations and easings pulled from the original descent engine: a plankton
+ * answer drifts down slowly, a gem plunges for nearly five seconds.
+ */
+const DESCENT: Record<TierId | 'miss', { dur: number; ease: (t: number) => number }> = {
+  plankton: { dur: 3400, ease: easeInOutSine },
+  tooclever: { dur: 3000, ease: easeInOutCubic },
+  schooler: { dur: 3000, ease: easeInOutCubic },
+  rare: { dur: 3400, ease: easeInOutCubic },
+  deepcut: { dur: 4300, ease: easeInOutCubic },
+  pearl: { dur: 4600, ease: easeInOutCubic },
+  miss: { dur: 900, ease: easeOutCubic },
+}
 
 type Phase = 'preview' | 'answering' | 'feedback' | 'done'
 
@@ -25,6 +51,42 @@ interface Props {
   onEndless: () => void
   onArchive: () => void
   onPacks: () => void
+}
+
+interface Descent {
+  result: RoundResult
+  start: number
+  end: number
+  lines: { tier: TierId; depth: number }[]
+}
+
+const AMBIENT = (() => {
+  const items: { depth: number; label: string; side: 'left' | 'right'; major: boolean }[] = [
+    { depth: 0, label: 'SURFACE · 0m', side: 'right', major: true },
+    ...ZONES.filter((z) => z.from > 0).map((z) => ({
+      depth: z.from,
+      label: z.name,
+      side: 'left' as const,
+      major: true,
+    })),
+    ...LANDMARKS.map((l, i) => ({
+      depth: l.depth,
+      label: l.label,
+      side: (i % 2 === 0 ? 'left' : 'right') as 'left' | 'right',
+      major: false,
+    })),
+  ]
+  return items.sort((a, b) => a.depth - b.depth)
+})()
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+/** where the current depth line sits on screen, below the HUD */
+function focusFor(): number {
+  const h = typeof window === 'undefined' ? 900 : window.innerHeight
+  return Math.round(Math.max(196, Math.min(270, h * 0.26)))
 }
 
 function shareText(dive: Dive, score: number, results: RoundResult[]): string {
@@ -53,14 +115,27 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
   const [results, setResults] = useState<RoundResult[]>([])
   const [input, setInput] = useState('')
   const [rejected, setRejected] = useState<string | null>(null)
-  const [correction, setCorrection] = useState<string | null>(null)
   const [deadline, setDeadline] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [copied, setCopied] = useState(false)
+  const [descent, setDescent] = useState<Descent | null>(null)
+  const [lines, setLines] = useState<{ tier: TierId; depth: number }[]>([])
+  const [landed, setLanded] = useState<RoundResult | null>(null)
+  const [roundAnchor, setRoundAnchor] = useState(0)
+  const [focusY, setFocusY] = useState(focusFor)
 
   const saved = useRef(false)
   const pausedAt = useRef<number | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const worldRef = useRef<HTMLDivElement | null>(null)
+  const chipRef = useRef<HTMLDivElement | null>(null)
+  const depthRef = useRef<HTMLSpanElement | null>(null)
+  const scoreRef = useRef<HTMLSpanElement | null>(null)
+  const lineRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const camera = useRef(0)
+  const lock = useRef(false)
+  const scoreAnimating = useRef(false)
 
   const indexes = useMemo(() => dive.prompts.map((p) => buildIndex(p)), [dive])
   const prompt = dive.prompts[round]
@@ -69,7 +144,35 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
   const score = results.reduce((sum, r) => sum + r.score, 0)
   const metres = score * METRES_PER_POINT
   const band = bandFor(score)
-  const current = results[round]
+  const landedDepth = landed ? roundAnchor + (landed.tier ? landed.score * METRES_PER_POINT : 40) : 0
+
+  function drawWorld(depth: number, y = focusY) {
+    if (worldRef.current) {
+      worldRef.current.style.transform = `translate3d(0, ${y - PX_PER_METRE * depth}px, 0)`
+    }
+    const scene = stageRef.current?.querySelector<HTMLElement>('.scene')
+    scene?.style.setProperty('--depth', String(Math.max(0, Math.min(1, depth / (MAX_DAY_SCORE * METRES_PER_POINT)))))
+  }
+
+  /* the world is positioned by hand: React never re-renders it per frame */
+  useLayoutEffect(() => {
+    drawWorld(camera.current, focusY)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusY])
+
+  useEffect(() => {
+    const onResize = () => setFocusY(focusFor())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (depthRef.current) depthRef.current.textContent = Math.round(metres).toLocaleString()
+  }, [metres])
+
+  useLayoutEffect(() => {
+    if (scoreRef.current && !scoreAnimating.current) scoreRef.current.textContent = String(score)
+  }, [score])
 
   useEffect(() => {
     if (!deadline) return
@@ -84,7 +187,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
       setDeadline(Date.now() + ANSWER_MS)
       setNow(Date.now())
     } else if (phase === 'answering') {
-      pushResult({
+      startDescent({
         promptId: prompt.id,
         promptText: prompt.text,
         raw: '',
@@ -93,7 +196,6 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
         score: 0,
         msLeft: 0,
       })
-      playSound('miss', !sound)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, deadline, phase])
@@ -123,18 +225,146 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     setDeadline(Date.now() + PREVIEW_MS)
   }, [])
 
-  function pushResult(result: RoundResult) {
-    setResults((prev) => (prev.length > round ? prev : [...prev, result]))
-    setDeadline(null)
-    setRejected(null)
-    setCorrection(null)
-    setPhase('feedback')
-    setInput('')
+  function countScore(to: number, gold: boolean) {
+    const el = scoreRef.current
+    const from = Number(el?.textContent ?? 0)
+    scoreAnimating.current = true
+    if (!el) {
+      scoreAnimating.current = false
+      return
+    }
+    const duration = prefersReducedMotion() ? 1 : gold ? 1100 : 700
+    const started = performance.now()
+    const step = (t: number) => {
+      const p = Math.min(1, (t - started) / duration)
+      const eased = 1 - Math.pow(1 - p, 4)
+      const shown = gold && p < 0.9 ? 1.06 * eased : eased
+      el.textContent = String(Math.round(from + (to - from) * shown))
+      if (p < 1) {
+        requestAnimationFrame(step)
+      } else {
+        el.textContent = String(to)
+        scoreAnimating.current = false
+        if (gold) {
+          el.classList.add('slam')
+          window.setTimeout(() => el.classList.remove('slam'), 520)
+        }
+      }
+    }
+    requestAnimationFrame(step)
   }
 
+  /** a miss sinks 40 m as a nudge, but never moves the score depth; ease back on the next prompt */
+  function settleCamera(target: number) {
+    const from = camera.current
+    if (Math.abs(from - target) < 0.5) {
+      camera.current = target
+      drawWorld(target)
+      if (depthRef.current) depthRef.current.textContent = Math.round(target).toLocaleString()
+      return
+    }
+    const duration = prefersReducedMotion() ? 1 : 650
+    const began = performance.now()
+    const step = (t: number) => {
+      const p = Math.min(1, (t - began) / duration)
+      const depth = from + (target - from) * (1 - Math.pow(1 - p, 3))
+      camera.current = depth
+      drawWorld(depth)
+      if (depthRef.current) depthRef.current.textContent = Math.round(depth).toLocaleString()
+      if (p < 1) {
+        requestAnimationFrame(step)
+      } else {
+        camera.current = target
+        drawWorld(target)
+        if (depthRef.current) depthRef.current.textContent = Math.round(target).toLocaleString()
+      }
+    }
+    requestAnimationFrame(step)
+  }
+
+  function startDescent(result: RoundResult) {
+    if (lock.current) return
+    lock.current = true
+    const start = roundAnchor
+    const end = start + (result.tier ? result.score * METRES_PER_POINT : 40)
+    const lines = result.tier
+      ? TIER_IDS.map((tier) => ({ tier, depth: start + TIERS[tier].score * METRES_PER_POINT }))
+      : []
+    setPhase('feedback')
+    setDeadline(null)
+    setRejected(null)
+    setInput('')
+    setLines(lines)
+    setDescent({ result, start, end, lines })
+  }
+
+  /* one rAF camera move per guess, exactly the shape of the original's plunge */
+  useEffect(() => {
+    if (!descent) return
+    const { result, start, end, lines } = descent
+    const cfg = DESCENT[result.tier ?? 'miss']
+    const duration = prefersReducedMotion() ? 1 : cfg.dur
+    const began = performance.now()
+    let raf = 0
+
+    const finish = () => {
+      camera.current = end
+      drawWorld(end)
+      setDescent(null)
+      setLanded(result)
+      setResults((prev) => [...prev, result])
+      playSound(result.tier ? 'hit' : 'miss', !sound)
+      countScore(score + result.score, result.tier === 'pearl')
+    }
+
+    const frame = (t: number) => {
+      const p = Math.min(1, (t - began) / duration)
+      const eased = cfg.ease(p)
+      const cam = start + (end - start) * eased
+      const chipDepth = start + 90 + (end - start - 90) * eased
+      drawWorld(cam)
+
+      if (chipRef.current && result.tier) {
+        let x = 0
+        let rot = 0
+        if (result.tier === 'plankton') {
+          x = 36 * Math.sin(7 * eased) * (1 - 0.25 * eased)
+          rot = 0.55 * x
+        } else if (result.tier === 'tooclever') {
+          x = 7 * Math.sin(42 * eased) + Math.sin(97 * eased) * 1.5
+          rot = Math.sin(53 * eased) * 3
+        } else if (result.tier === 'pearl') {
+          x = Math.sin(24 * eased) * (1 - eased) * 26
+          rot = 0.5 * x
+        } else {
+          x = Math.sin(16 * eased) * (1 - eased) * 14
+          rot = 0.4 * x
+        }
+        chipRef.current.style.transform = `translate3d(calc(-50% + ${x.toFixed(2)}px), ${
+          PX_PER_METRE * chipDepth
+        }px, 0) rotate(${rot.toFixed(2)}deg)`
+      }
+
+      if (depthRef.current) depthRef.current.textContent = Math.round(cam).toLocaleString()
+
+      for (const line of lines) {
+        const el = lineRefs.current[line.tier]
+        if (el && chipDepth > line.depth - 4) el.classList.add('passed')
+      }
+
+      if (p < 1) raf = requestAnimationFrame(frame)
+      else finish()
+    }
+
+    raf = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [descent])
+
   function submit(raw: string) {
-    if (phase !== 'answering') return
+    if (phase !== 'answering' || lock.current) return
     const trimmed = raw.trim()
+    if (!trimmed) return
     const verdict = judge(index, trimmed)
 
     if (verdict.kind === 'miss') {
@@ -142,15 +372,8 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
       playSound('miss', !sound)
       return
     }
-    if (verdict.kind === 'correct') {
-      setCorrection(verdict.suggestion)
-      setInput(verdict.suggestion)
-      setRejected(null)
-      inputRef.current?.focus()
-      return
-    }
-    playSound('hit', !sound)
-    pushResult({
+
+    startDescent({
       promptId: prompt.id,
       promptText: prompt.text,
       raw: trimmed,
@@ -158,12 +381,14 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
       tier: verdict.tier,
       score: TIERS[verdict.tier].score,
       msLeft: deadline ? Math.max(0, deadline - Date.now()) : 0,
+      corrected: verdict.corrected,
     })
   }
 
   function advance() {
     const next = round + 1
     if (next >= total) {
+      settleCamera(metres)
       if (!saved.current) {
         saved.current = true
         onFinish({
@@ -178,16 +403,24 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
         })
       }
       setPhase('done')
+      setLanded(null)
       playSound('win', !sound)
       return
     }
+
+    /* the next prompt card hangs from the score depth, not the miss nudge */
+    settleCamera(metres)
+    setRoundAnchor(metres)
     setRound(next)
     setInput('')
     setRejected(null)
-    setCorrection(null)
+    setDescent(null)
+    setLines([])
+    setLanded(null)
     setPhase('preview')
     setNow(Date.now())
     setDeadline(Date.now() + PREVIEW_MS)
+    lock.current = false
   }
 
   async function share() {
@@ -217,14 +450,113 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
           : `DIVE #${dive.dayNumber}`
 
   return (
-    <div className="stage dive">
-      <Scene mode="under" depth={score / MAX_DAY_SCORE} />
+    <div className="stage dive" ref={stageRef}>
+      <Scene mode="under" depth={metres / (MAX_DAY_SCORE * METRES_PER_POINT)} />
+
+      <div className="dive-world" ref={worldRef} style={{ height: WORLD_HEIGHT }}>
+        {AMBIENT.map((item) => {
+          /* the result banner covers the water just above the landed depth */
+          const behindBanner =
+            landed !== null &&
+            item.depth >= landedDepth - 90 &&
+            item.depth <= landedDepth + 5
+          return (
+            <div
+              key={`${item.depth}:${item.label}`}
+              className={`dive-amb ${item.side} ${item.major ? 'major' : ''}`}
+              style={{ top: PX_PER_METRE * item.depth - 9, display: behindBanner ? 'none' : undefined }}
+            >
+              {item.side === 'left' && <span className="dash">──</span>}
+              <span>{item.label}</span>
+              {item.side === 'right' && <span className="dash">──</span>}
+            </div>
+          )
+        })}
+
+        {lines.map((line, i) => (
+          <div
+            key={line.tier}
+            ref={(el) => {
+              lineRefs.current[line.tier] = el
+            }}
+            className="dive-tierline"
+            style={
+              {
+                top: PX_PER_METRE * line.depth,
+                '--tc': TIERS[line.tier].color,
+                '--i': `${i * 90}ms`,
+              } as CSSProperties
+            }
+          >
+            <span className="tag">
+              <i />
+              {TIERS[line.tier].name} · {TIERS[line.tier].score}
+            </span>
+          </div>
+        ))}
+
+        <section
+          className={`prompt-card dive-card ${phase === 'feedback' || phase === 'done' ? 'spent' : ''}`}
+          key={prompt.id}
+          style={{ top: PX_PER_METRE * roundAnchor }}
+        >
+          <p className="prompt-kicker">
+            PROMPT {round + 1} OF {total}
+          </p>
+          <h1 className="prompt-text">{prompt.text}</h1>
+          <p className="prompt-hint">▼ rarer answers sink deeper ▼</p>
+        </section>
+
+        {descent?.result.tier && (
+          <div
+            className="dive-chip"
+            ref={chipRef}
+            aria-hidden="true"
+            style={
+              {
+                '--cc': TIERS[descent.result.tier].color,
+                transform: `translate3d(-50%, ${PX_PER_METRE * (descent.start + 90)}px, 0)`,
+              } as CSSProperties
+            }
+          >
+            “{descent.result.answer.toUpperCase()}”
+          </div>
+        )}
+
+        {landed && (
+          <div
+            className={`dive-landed ${landed.tier ? '' : 'miss'}`}
+            role="status"
+            aria-live="polite"
+            style={
+              {
+                top: PX_PER_METRE * (roundAnchor + (landed.tier ? landed.score * METRES_PER_POINT : 40)),
+                '--tc': landed.tier ? TIERS[landed.tier].color : 'var(--miss)',
+              } as CSSProperties
+            }
+          >
+            <p className="tname">{landed.tier ? TIERS[landed.tier].name.toUpperCase() : 'NOTHING LANDED'}</p>
+            <p className="tans">“{landed.answer}”</p>
+            <p className="tpts">
+              <b>+{landed.score} PTS</b>
+              {landed.score > 0 && ` · SANK ${(landed.score * METRES_PER_POINT).toLocaleString()}m`}
+            </p>
+            <p className="tsub">
+              {landed.tier ? TIERS[landed.tier].blurb : 'the clock beat you to it. nothing lost but time.'}
+            </p>
+            {landed.corrected && <p className="tauto">AUTOCORRECTED FROM “{landed.raw.toUpperCase()}”</p>}
+          </div>
+        )}
+      </div>
+
+      <div className="dive-shade" aria-hidden="true" />
+      <div className="dive-wash" aria-hidden="true" />
 
       <header className="hud">
         <div className="hud-box">
           <span className="hud-label">DEPTH</span>
           <span className="hud-value">
-            {metres.toLocaleString()}
+            <span ref={depthRef} />
             <i>m</i>
           </span>
         </div>
@@ -236,7 +568,9 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
               return (
                 <span
                   key={p.id}
-                  className={`pip ${done ? 'done' : ''} ${i === round && phase !== 'done' ? 'active' : ''} ${done && !done.tier ? 'missed' : ''}`}
+                  className={`pip ${done ? 'done' : ''} ${
+                    i === round && (phase === 'preview' || phase === 'answering') ? 'active' : ''
+                  } ${done && !done.tier ? 'missed' : ''}`}
                   style={done?.tier ? { background: TIERS[done.tier].color } : undefined}
                 />
               )
@@ -249,7 +583,9 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
 
         <div className="hud-box right">
           <span className="hud-label">SCORE</span>
-          <span className="hud-value">{score}</span>
+          <span className="hud-value">
+            <span ref={scoreRef} />
+          </span>
         </div>
       </header>
 
@@ -259,20 +595,14 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
         </button>
       </div>
 
-      <p className="dive-where">
-        {where} · {prettyDate(dive.date)}
-      </p>
+      {(phase === 'preview' || phase === 'answering') && (
+        <p className="dive-where">
+          {where} · {prettyDate(dive.date)}
+        </p>
+      )}
 
       {(phase === 'preview' || phase === 'answering') && (
         <>
-          <section className="prompt-card" key={prompt.id}>
-            <p className="prompt-kicker">
-              PROMPT {round + 1} OF {total}
-            </p>
-            <h1 className="prompt-text">{prompt.text}</h1>
-            <p className="prompt-hint">▼ rarer answers sink deeper ▼</p>
-          </section>
-
           <form
             className="dock"
             onSubmit={(e) => {
@@ -303,7 +633,6 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
                 onChange={(e) => {
                   setInput(e.target.value)
                   if (rejected) setRejected(null)
-                  if (correction) setCorrection(null)
                 }}
                 placeholder={phase === 'preview' ? 'get ready…' : 'type one answer…'}
                 autoComplete="off"
@@ -321,11 +650,6 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
                   “{rejected}” — no echo. try another. <span>the clock is running.</span>
                 </p>
               )}
-              {correction && (
-                <p className="dock-note">
-                  did you mean <b>{correction}</b>? send it again.
-                </p>
-              )}
             </div>
 
             <button className="dive-btn" type="submit" disabled={phase === 'preview' || !input.trim()}>
@@ -341,27 +665,10 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
         </>
       )}
 
-      {phase === 'feedback' && current && (
-        <section className="verdict-layer">
-          <div className={`verdict-body tier-${current.tier ?? 'miss'}`}>
-            <p className="verdict-word">{current.tier ? TIERS[current.tier].name : 'NOTHING LANDED'}</p>
-            <p className="verdict-points">+{current.score} PTS</p>
-            <p className="verdict-sub">
-              {current.tier ? TIERS[current.tier].blurb : 'the clock beat you to it.'}
-            </p>
-            {current.tier && (
-              <p className="verdict-answer">
-                you said <b>{current.answer}</b>
-                {current.raw && current.raw.toLowerCase() !== current.answer.toLowerCase() && (
-                  <span> (from “{current.raw}”)</span>
-                )}
-              </p>
-            )}
-          </div>
-          <button className="next-btn" onClick={advance}>
-            {round + 1 >= total ? 'SURFACE ▲' : 'DESCEND ▼'}
-          </button>
-        </section>
+      {phase === 'feedback' && landed && (
+        <button className="next-btn" onClick={advance}>
+          {round + 1 >= total ? 'SURFACE ▲' : 'DESCEND ▼'}
+        </button>
       )}
 
       {phase === 'done' && (
@@ -397,6 +704,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
                   <span className="recap-answer">
                     {r.tier ? r.answer : 'miss'}
                     {r.tier && <em style={{ color: TIERS[r.tier].color }}>{TIERS[r.tier].name}</em>}
+                    {r.corrected && <small className="recap-fixed">autocorrected</small>}
                   </span>
                   <span className="recap-points">{r.score}</span>
                 </li>

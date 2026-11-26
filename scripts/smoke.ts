@@ -26,10 +26,25 @@ check('plural counts', judge(hotIndex, 'coffees').kind === 'hit')
 check('alias counts', judge(hotIndex, 'java').kind === 'hit')
 const corrected = judge(hotIndex, 'cofee')
 check(
-  'misspelling returns a correction, not a score',
-  corrected.kind === 'correct' && corrected.suggestion === 'coffee',
+  'misspelling autocorrects into the answer',
+  corrected.kind === 'hit' && corrected.corrected && corrected.display === 'coffee',
   corrected,
 )
+check('autocorrect keeps the answer\'s tier', corrected.kind === 'hit' && corrected.tier === 'plankton')
+const swapped = judge(hotIndex, 'cofefe')
+check(
+  'a swapped pair counts as one typo',
+  swapped.kind === 'hit' && swapped.corrected && swapped.display === 'coffee',
+  swapped,
+)
+const longTypo = judge(hotIndex, 'lapsng souchng')
+check(
+  'two edits are forgiven on a long answer',
+  longTypo.kind === 'hit' && longTypo.corrected && longTypo.display === 'lapsang souchong',
+  longTypo,
+)
+const exact = judge(hotIndex, 'coffee')
+check('exact answers are not marked corrected', exact.kind === 'hit' && !exact.corrected)
 check('nonsense misses', judge(hotIndex, 'zzqqxx').kind === 'miss')
 check('short junk misses', judge(hotIndex, 'zq').kind === 'miss')
 const gem = judge(hotIndex, 'butter tea')

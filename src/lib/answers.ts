@@ -6,8 +6,18 @@ import type { TierId } from './tiers'
  *  - one answer per prompt
  *  - plurals count as the same answer
  *  - any alias of an answer scores
- *  - a near-miss returns a correction to resubmit (it is never auto-accepted)
- *  - an unknown answer is a miss ("no echo"), which costs time but no points
+ *  - an answer a letter or two off an accepted answer (or one of its aliases)
+ *    is autocorrected into that answer and scores, exactly as the original does
+ *  - an answer that is not close to anything is a miss ("no echo"), which costs
+ *    time but no points
+ *
+ * The original checks answers on its server, so its matcher cannot be read out
+ * of the client bundle. The behaviour below is reverse-engineered from the
+ * game's own FAQ ("autocorrect checks those aliases too, so being a letter or
+ * two off one of them can turn your guess into something you weren't
+ * expecting"; its example is "sea monkey" → the alias "sea donkey" of
+ * Threebanded Sheephead) and from the way players see a different name appear
+ * in the result instead of a "did you mean" prompt.
  */
 
 // "+" and "#" survive normalisation so that C++ and C# stay distinct answers.
@@ -35,22 +45,56 @@ export function singular(word: string): string {
   return s
 }
 
-function levenshtein(a: string, b: string): number {
-  if (a === b) return 0
-  if (!a.length) return b.length
-  if (!b.length) return a.length
-  let prev = new Array<number>(b.length + 1)
-  let cur = new Array<number>(b.length + 1)
-  for (let j = 0; j <= b.length; j++) prev[j] = j
-  for (let i = 1; i <= a.length; i++) {
-    cur[0] = i
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+/**
+ * Optimal-string-alignment Damerau–Levenshtein distance: inserting, deleting,
+ * substituting or swapping two adjacent letters all count as one typo, which
+ * is what "a letter or two off" means to a player typing quickly.
+ */
+function editDistance(a: string, b: string): number {
+  const n = a.length
+  const m = b.length
+  if (!n) return m
+  if (!m) return n
+  const width = m + 1
+  const d = new Uint16Array((n + 1) * width)
+  for (let i = 0; i <= n; i++) d[i * width] = i
+  for (let j = 0; j <= m; j++) d[j] = j
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1
+      let v = Math.min(
+        d[(i - 1) * width + j] + 1,
+        d[i * width + j - 1] + 1,
+        d[(i - 1) * width + j - 1] + cost,
+      )
+      if (
+        i > 1 &&
+        j > 1 &&
+        a.charCodeAt(i - 1) === b.charCodeAt(j - 2) &&
+        a.charCodeAt(i - 2) === b.charCodeAt(j - 1)
+      ) {
+        v = Math.min(v, d[(i - 2) * width + j - 2] + 1)
+      }
+      d[i * width + j] = v
     }
-    ;[prev, cur] = [cur, prev]
   }
-  return prev[b.length]
+  return d[n * width + m]
+}
+
+/**
+ * One edit for ordinary words, two for long ones. Short answers (three letters
+ * or fewer) are left alone: "cat" is one edit from far too many real answers.
+ */
+function toleranceFor(length: number): number {
+  if (length < 4) return 0
+  if (length < 8) return 1
+  return 2
+}
+
+function sharedPrefix(a: string, b: string): number {
+  let i = 0
+  while (i < a.length && i < b.length && a.charCodeAt(i) === b.charCodeAt(i)) i++
+  return i
 }
 
 export interface Entry {
@@ -85,21 +129,17 @@ export function buildIndex(prompt: Prompt): Index {
 }
 
 export type Verdict =
-  | { kind: 'hit'; tier: TierId; display: string }
-  | { kind: 'correct'; tier: TierId; display: string; suggestion: string }
+  | {
+      kind: 'hit'
+      tier: TierId
+      /** the accepted answer, which may differ from what was typed */
+      display: string
+      /** true when the guess was autocorrected into this answer */
+      corrected: boolean
+    }
   | { kind: 'miss' }
 
 const MISS: Verdict = { kind: 'miss' }
-
-/**
- * Generous autocorrect: one edit for short words, two for long ones — the same
- * latitude the original's FAQ describes ("being a letter or two off one of them").
- */
-function toleranceFor(length: number): number {
-  if (length >= 9) return 2
-  if (length >= 5) return 1
-  return 0
-}
 
 export function judge(index: Index, raw: string): Verdict {
   const n = normalize(raw)
@@ -107,38 +147,40 @@ export function judge(index: Index, raw: string): Verdict {
 
   // Exact lookups run before any length guard: "c" and "r" are real answers.
   const exact = index.keys.get(n)
-  if (exact) return { kind: 'hit', tier: exact.tier, display: exact.display }
+  if (exact) return { kind: 'hit', tier: exact.tier, display: exact.display, corrected: false }
 
   const trimmed = singular(n)
   const singularHit = index.keys.get(trimmed)
-  if (singularHit) return { kind: 'hit', tier: singularHit.tier, display: singularHit.display }
+  if (singularHit) {
+    return { kind: 'hit', tier: singularHit.tier, display: singularHit.display, corrected: false }
+  }
 
-  // Fuzzy correction needs something to work with.
+  // Autocorrect needs something to work with.
   if (n.length < 4) return MISS
 
-  let best: { key: string; entry: Entry; distance: number } | null = null
+  let best: { key: string; entry: Entry; distance: number; prefix: number } | null = null
   for (const [key, entry] of index.keys) {
     if (Math.abs(key.length - n.length) > 2) continue
-    const tolerance = Math.min(toleranceFor(key.length), toleranceFor(n.length))
+    const tolerance = Math.min(toleranceFor(n.length), toleranceFor(key.length))
     if (tolerance === 0) continue
-    const distance = levenshtein(n, key)
+    const distance = editDistance(n, key)
     if (distance === 0 || distance > tolerance) continue
+    const prefix = sharedPrefix(n, key)
     if (
       !best ||
       distance < best.distance ||
-      (distance === best.distance && key.length < best.key.length)
+      (distance === best.distance && prefix > best.prefix) ||
+      (distance === best.distance && prefix === best.prefix && key < best.key)
     ) {
-      best = { key, entry, distance }
+      best = { key, entry, distance, prefix }
     }
   }
 
+  // The original silently accepts the corrected answer and shows its name in
+  // the result, so a near miss like "cofee" scores as coffee rather than
+  // asking the player to send it again.
   if (best) {
-    return {
-      kind: 'correct',
-      tier: best.entry.tier,
-      display: best.entry.display,
-      suggestion: best.entry.display,
-    }
+    return { kind: 'hit', tier: best.entry.tier, display: best.entry.display, corrected: true }
   }
 
   return MISS

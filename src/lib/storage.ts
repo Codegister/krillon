@@ -9,6 +9,8 @@ export interface RoundResult {
   tier: TierId | null
   score: number
   msLeft: number
+  /** the accepted answer differed from what was typed (autocorrect) */
+  corrected?: boolean
 }
 
 export interface DiveRecord {

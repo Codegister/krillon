@@ -642,8 +642,7 @@ kbd,
 }
 
 .today-strip-band {
-  --tier: var(--cyan);
-  color: var(--tier);
+  color: var(--tier, var(--cyan));
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1338,12 +1337,266 @@ kbd,
 
 /* ---------------------------------------------------------------- dive */
 
-.dive .prompt-card {
+/* ---------------------------------------------------------------- dive world
+   A 2 px-per-metre ocean, the same scale as the original: a guess scrolls the
+   camera down by its depth, the answer chip rides the water, and the six tier
+   lines it passes light up in their rarity colour. */
+
+.dive-world {
   position: absolute;
-  top: clamp(120px, 21vh, 210px);
+  top: 0;
+  left: 0;
+  width: 100%;
+  z-index: 1;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.dive-amb {
+  position: absolute;
+  left: 0;
+  right: 240px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 10px;
+  font-size: 12px;
+  letter-spacing: 0.13em;
+  color: rgba(125, 147, 184, 0.5);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dive-amb.right {
+  justify-content: flex-end;
+  padding-right: 2px;
+}
+
+.dive-amb .dash {
+  color: rgba(125, 147, 184, 0.3);
+}
+
+.dive-amb > span:not(.dash) {
+  padding: 1px 5px;
+  background: rgba(5, 10, 20, 0.72);
+}
+
+.dive-amb.major {
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  color: rgba(157, 183, 201, 0.72);
+}
+
+.dive-amb.major .dash {
+  color: rgba(157, 183, 201, 0.42);
+}
+
+.dive-shade {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 132px;
+  z-index: 3;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 10, 20, 0.96) 0%,
+    rgba(5, 10, 20, 0.86) 58%,
+    rgba(5, 10, 20, 0) 100%
+  );
+  pointer-events: none;
+}
+
+.dive-wash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 190px;
+  z-index: 3;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 10, 20, 0) 0%,
+    rgba(5, 10, 20, 0.55) 34%,
+    rgba(5, 10, 20, 0.92) 72%,
+    rgba(5, 10, 20, 0.97) 100%
+  );
+  pointer-events: none;
+}
+
+.dive-card {
+  position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 3;
+  pointer-events: none;
+}
+
+.dive-card.spent {
+  opacity: 0;
+  transition: opacity 0.55s ease-out 0.25s;
+}
+
+.dive-tierline {
+  position: absolute;
+  left: 8px;
+  right: 240px;
+  height: 0;
+  border-top: 2px dashed rgba(125, 147, 184, 0.3);
+  opacity: 0;
+  animation: tierline-in 0.55s ease-out both;
+  animation-delay: var(--i, 0ms);
+}
+
+.dive-tierline .tag {
+  position: absolute;
+  top: -22px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  letter-spacing: 0.13em;
+  color: rgba(157, 183, 201, 0.6);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.dive-tierline .tag i {
+  width: 8px;
+  height: 8px;
+  background: var(--tc);
+  box-shadow: 0 0 8px var(--tc);
+}
+
+.dive-tierline.passed {
+  border-top-color: var(--tc);
+  box-shadow: 0 0 16px var(--tc);
+  animation: tierline-flash 0.6s ease-out 0ms both;
+}
+
+.dive-tierline.passed .tag {
+  color: var(--tc);
+  text-shadow: 0 0 9px var(--tc);
+}
+
+@keyframes tierline-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tierline-flash {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.dive-chip {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 6;
+  padding: 8px 16px 6px;
+  background: rgba(16, 29, 51, 0.95);
+  color: var(--cc);
+  font-family: var(--display);
+  font-size: 26px;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-shadow: 0 0 10px var(--cc);
+  box-shadow:
+    0 0 0 3px var(--cc),
+    0 0 26px var(--cc);
+  will-change: transform;
+}
+
+.dive-chip::after {
+  content: '▼';
+  margin-left: 9px;
+  font-size: 18px;
+  opacity: 0.8;
+}
+
+.dive-landed {
+  position: absolute;
+  left: 50%;
+  z-index: 5;
+  width: min(520px, calc(100% - 28px));
+  padding-bottom: 12px;
+  text-align: center;
+  transform: translate(-50%, -100%);
+  animation: landed-in 0.8s cubic-bezier(0.2, 1.7, 0.4, 1) both;
+  pointer-events: none;
+}
+
+@keyframes landed-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 16px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+}
+
+.dive-landed .tname {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(34px, 7.2vw, 54px);
+  line-height: 0.92;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tc);
+  text-shadow:
+    0 0 24px var(--tc),
+    0 4px 0 rgba(2, 5, 11, 0.7);
+}
+
+.dive-landed .tans {
+  margin: 6px 0 0;
+  font-size: 20px;
+  color: var(--ink);
+}
+
+.dive-landed .tpts {
+  margin: 4px 0 0;
+  font-size: 20px;
+  color: var(--ink);
+}
+
+.dive-landed .tpts b {
+  font-weight: 400;
+  color: var(--tc);
+}
+
+.dive-landed .tsub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.dive-landed .tauto {
+  margin: 7px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: var(--gold);
+}
+
+.dive-landed.miss .tname {
+  color: var(--muted);
+  text-shadow: 0 4px 0 rgba(2, 5, 11, 0.7);
 }
 
 .prompt-card {
@@ -1609,76 +1862,8 @@ kbd,
 
 /* ---------------------------------------------------------------- verdict */
 
-.verdict-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 20px 120px;
-  background: linear-gradient(180deg, rgba(5, 10, 20, 0.28), rgba(5, 10, 20, 0.62));
-}
-
-.verdict-body {
-  --tier: var(--cyan);
-  text-align: center;
-  max-width: 40ch;
-}
-
-.verdict-word {
-  margin: 0;
-  font-family: var(--display);
-  font-size: clamp(46px, 8.4vw, 96px);
-  line-height: 0.86;
-  text-transform: uppercase;
-  color: var(--tier);
-  text-shadow:
-    -3px 2px 0 rgba(255, 93, 143, 0.55),
-    3px -2px 0 rgba(77, 227, 255, 0.45),
-    0 8px 0 rgba(3, 7, 15, 0.6);
-  animation: verdict-in 0.3s steps(4, end);
-}
-
-@keyframes verdict-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.verdict-points {
-  margin: 8px 0 0;
-  font-family: var(--display);
-  font-size: clamp(30px, 4.4vw, 46px);
-  line-height: 1;
-  color: var(--tier);
-}
-
-.verdict-sub {
-  margin: 10px auto 0;
-  max-width: 42ch;
-  color: #b6cadb;
-  font-size: 18px;
-}
-
-.verdict-answer {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 16px;
-}
-
-.verdict-answer b {
-  color: var(--ink);
-  font-weight: 400;
-}
-
 .next-btn {
+  z-index: 8;
   position: absolute;
   left: 50%;
   bottom: clamp(22px, 5vh, 44px);
@@ -1749,7 +1934,6 @@ kbd,
 }
 
 .done-band {
-  --tier: var(--cyan);
   margin: 14px 0 0;
   font-family: var(--display);
   font-size: 24px;
@@ -1803,6 +1987,15 @@ kbd,
   letter-spacing: 0.1em;
   text-transform: uppercase;
   margin-left: 8px;
+}
+
+.recap-answer .recap-fixed {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
 }
 
 .recap-points {
@@ -2411,8 +2604,53 @@ kbd,
     display: none;
   }
 
-  .dive .prompt-card {
-    top: 132px;
+  .dive-amb {
+    right: 12px;
+    gap: 8px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .dive-amb.major {
+    font-size: 11px;
+  }
+
+  .dive-tierline {
+    right: 12px;
+  }
+
+  .dive-tierline .tag {
+    top: 6px;
+    gap: 5px;
+    font-size: 10px;
+  }
+
+  .dive-tierline .tag i {
+    width: 6px;
+    height: 6px;
+  }
+
+  .dive-chip {
+    padding: 6px 12px 4px;
+    font-size: 20px;
+  }
+
+  .dive-chip::after {
+    margin-left: 6px;
+    font-size: 14px;
+  }
+
+  .dive-landed .tans,
+  .dive-landed .tpts {
+    font-size: 17px;
+  }
+
+  .dive-landed .tsub {
+    font-size: 11px;
+  }
+
+  .dive-landed .tauto {
+    font-size: 10px;
   }
 
   .prompt-card {
@@ -2458,10 +2696,6 @@ kbd,
   .preview-hint {
     bottom: 84px;
     font-size: 11px;
-  }
-
-  .verdict-layer {
-    padding: 20px 16px 110px;
   }
 
   .done-layer {
