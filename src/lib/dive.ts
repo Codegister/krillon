@@ -48,24 +48,71 @@ export function shiftDate(dateKey: string, days: number): string {
   return dt.toISOString().slice(0, 10)
 }
 
-function drawPrompts(seed: number): Prompt[] {
+function shuffle<T>(items: T[], seed: number): T[] {
   const rand = mulberry32(seed)
-  const pool = [...PROMPTS]
+  const pool = [...items]
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1))
     ;[pool[i], pool[j]] = [pool[j], pool[i]]
   }
-  return pool.slice(0, ROUNDS_PER_DAY)
+  return pool
 }
+
+function drawPrompts(seed: number): Prompt[] {
+  return shuffle(PROMPTS, seed).slice(0, ROUNDS_PER_DAY)
+}
+
+export type DiveMode = 'daily' | 'endless' | 'archive' | 'pack'
 
 export interface Dive {
   id: string
-  mode: 'daily' | 'endless' | 'archive'
+  mode: DiveMode
   date: string
   dayNumber: number
   /** sequential number for endless dives */
   diveNumber?: number
+  packId?: string
+  packName?: string
   prompts: Prompt[]
+}
+
+export interface Pack {
+  id: string
+  name: string
+  blurb: string
+  promptIds: string[]
+}
+
+/** Themed packs, in the spirit of the original's paid packs. All free here. */
+export const PACKS: Pack[] = [
+  {
+    id: 'table',
+    name: 'THE TABLE',
+    blurb: 'things you eat, drink, and argue about',
+    promptIds: ['hot-drink', 'pizza-topping', 'double-letter-food', 'cheese', 'kitchen-drawer', 'sandwich', 'cocktail'],
+  },
+  {
+    id: 'screen',
+    name: 'SCREEN TIME',
+    blurb: 'magazines, games, films, and heroes',
+    promptIds: ['magazine', 'scoreboard-info', 'tv-spinoff', 'board-game', 'long-film', 'card-game', 'olympic-sport', 'superhero'],
+  },
+  {
+    id: 'wild',
+    name: 'THE WILD',
+    blurb: 'rivers, beasts, and far-off places',
+    promptIds: ['elephant-country', 'river', 'fish-eater', 'ends-in-y', 'tree', 'dinosaur', 'capital-b', 'city-city'],
+  },
+  {
+    id: 'objects',
+    name: 'EVERYDAY OBJECTS',
+    blurb: 'the ordinary stuff all around you',
+    promptIds: ['microphone-device', 'instrument', 'winter-clothing', 'hotel-brand', 'lens-thing', 'programming-language', 'car-brand'],
+  },
+]
+
+export function packById(id: string): Pack | undefined {
+  return PACKS.find((p) => p.id === id)
 }
 
 export function dailyDive(dateKey: string): Dive {
@@ -90,6 +137,22 @@ export function endlessDive(diveNumber: number, seed: string): Dive {
     dayNumber: dayNumberFor(localDateKey()),
     diveNumber,
     prompts: drawPrompts(hashString(`endless:${seed}`)),
+  }
+}
+
+export function packDive(packId: string, seed: string): Dive {
+  const pack = packById(packId) ?? PACKS[0]
+  const prompts = pack.promptIds
+    .map((id) => PROMPTS.find((p) => p.id === id))
+    .filter((p): p is Prompt => Boolean(p))
+  return {
+    id: `pack:${pack.id}:${seed}`,
+    mode: 'pack',
+    date: localDateKey(),
+    dayNumber: dayNumberFor(localDateKey()),
+    packId: pack.id,
+    packName: pack.name,
+    prompts: shuffle(prompts, hashString(`pack:${pack.id}:${seed}`)).slice(0, ROUNDS_PER_DAY),
   }
 }
 

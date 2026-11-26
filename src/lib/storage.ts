@@ -1,3 +1,4 @@
+import type { DiveMode } from './dive'
 import type { TierId } from './tiers'
 
 export interface RoundResult {
@@ -12,7 +13,7 @@ export interface RoundResult {
 
 export interface DiveRecord {
   key: string
-  mode: 'daily' | 'endless' | 'archive'
+  mode: DiveMode
   date: string
   dayNumber: number
   diveNumber?: number
@@ -21,15 +22,23 @@ export interface DiveRecord {
   finishedAt: number
 }
 
+export type BuddyId = 'krill' | 'puffer' | 'squid' | 'angler'
+
 export interface Progress {
   version: 1
   daily: Record<string, DiveRecord>
   archive: Record<string, DiveRecord>
   endlessCount: number
   endlessBest: number
+  packRuns: number
+  packBest: number
+  partyGames: number
+  partyWins: number
   streak: number
   lastDailyDate: string | null
   totalDives: number
+  buddy: BuddyId
+  sound: boolean
   /** the endless dive in progress, so a refresh does not reroll it */
   pendingEndless: { seed: string; diveNumber: number } | null
 }
@@ -42,9 +51,15 @@ const EMPTY: Progress = {
   archive: {},
   endlessCount: 0,
   endlessBest: 0,
+  packRuns: 0,
+  packBest: 0,
+  partyGames: 0,
+  partyWins: 0,
   streak: 0,
   lastDailyDate: null,
   totalDives: 0,
+  buddy: 'krill',
+  sound: true,
   pendingEndless: null,
 }
 
@@ -90,11 +105,30 @@ export function recordDive(p: Progress, record: DiveRecord): Progress {
     next.endlessCount = Math.max(next.endlessCount, record.diveNumber ?? 0)
     next.endlessBest = Math.max(next.endlessBest, record.score)
     next.pendingEndless = null
+  } else if (record.mode === 'pack') {
+    next.packRuns = next.packRuns + 1
+    next.packBest = Math.max(next.packBest, record.score)
   } else {
     next.archive[record.date] = record
   }
 
   return next
+}
+
+export function noteParty(progress: Progress, won: boolean): Progress {
+  return {
+    ...progress,
+    partyGames: progress.partyGames + 1,
+    partyWins: progress.partyWins + (won ? 1 : 0),
+  }
+}
+
+export function setBuddy(progress: Progress, buddy: BuddyId): Progress {
+  return { ...progress, buddy }
+}
+
+export function toggleSound(progress: Progress): Progress {
+  return { ...progress, sound: !progress.sound }
 }
 
 export function clearAll(): Progress {
@@ -109,3 +143,12 @@ export function clearAll(): Progress {
 export function bestDive(p: Progress): number {
   return Object.values(p.daily).reduce((best, r) => Math.max(best, r.score), p.endlessBest)
 }
+
+/** The streak a buddy needs before it can be picked in the wardrobe. */
+export const BUDDY_UNLOCKS: Record<BuddyId, number> = {
+  krill: 0,
+  puffer: 5,
+  squid: 14,
+  angler: 30,
+}
+

@@ -1,6 +1,7 @@
 import { EPOCH, dayNumberFor, prettyDate, shiftDate } from '../lib/dive'
 import type { Progress } from '../lib/storage'
 import { MAX_DAY_SCORE, TIERS } from '../lib/tiers'
+import Scene from './Scene'
 
 interface Props {
   progress: Progress
@@ -17,24 +18,23 @@ export default function Archive({ progress, today, onPlay, onHome }: Props) {
   }
 
   return (
-    <div className="archive-shell">
-      <header className="topbar">
-        <button className="wordmark" onClick={onHome}>
-          FATHOM
+    <div className="stage page">
+      <Scene mode="under" depth={0.2} />
+
+      <header className="page-head">
+        <button className="icon-btn" onClick={onHome} aria-label="Back to hub">
+          ◀
         </button>
-        <nav className="topnav">
-          <button className="link" onClick={onHome}>
-            today's dive ↓
-          </button>
-        </nav>
+        <span className="kicker">ARCHIVE</span>
+        <span className="head-spacer" />
       </header>
 
-      <main className="archive">
-        <p className="label accent">the logbook</p>
-        <h1 className="display">Every dive, still open.</h1>
-        <p className="lede">
-          Nothing is gated. Pick any day that has aired and take it again. Archive runs are practice: they never
-          change a daily score and never touch your streak.
+      <main className="page-body">
+        <p className="kicker">THE LOGBOOK</p>
+        <h1 className="page-title">Every dive, still open.</h1>
+        <p className="page-lede">
+          Nothing is gated. Replay any day that has aired. Archive runs are practice: they never change a daily
+          score and never touch your streak.
         </p>
 
         <ul className="log">

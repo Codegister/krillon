@@ -2,21 +2,29 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildIndex, judge } from '../lib/answers'
 import type { Dive } from '../lib/dive'
 import { prettyDate } from '../lib/dive'
-import type { DiveRecord, RoundResult } from '../lib/storage'
+import { playSound } from '../lib/sfx'
+import type { BuddyId, DiveRecord, RoundResult } from '../lib/storage'
 import { MAX_DAY_SCORE, METRES_PER_POINT, TIERS, bandFor } from '../lib/tiers'
-import DepthGauge from './DepthGauge'
+import Buddy from './Buddy'
+import DepthRail from './DepthRail'
+import Scene from './Scene'
 
 const PREVIEW_MS = 3000
 const ANSWER_MS = 25_000
+const DIAL_R = 20
+const DIAL_C = 2 * Math.PI * DIAL_R
 
-type Phase = 'intro' | 'preview' | 'answering' | 'feedback' | 'done'
+type Phase = 'preview' | 'answering' | 'feedback' | 'done'
 
 interface Props {
   dive: Dive
+  sound: boolean
+  buddy: BuddyId
   onFinish: (record: DiveRecord) => void
   onHome: () => void
   onEndless: () => void
   onArchive: () => void
+  onPacks: () => void
 }
 
 function shareText(dive: Dive, score: number, results: RoundResult[]): string {
@@ -27,7 +35,9 @@ function shareText(dive: Dive, score: number, results: RoundResult[]): string {
       ? `endless dive #${dive.diveNumber}`
       : dive.mode === 'archive'
         ? `practice · dive #${dive.dayNumber}`
-        : `dive #${dive.dayNumber}`
+        : dive.mode === 'pack'
+          ? `${dive.packName} · pack dive`
+          : `dive #${dive.dayNumber}`
   return [
     `FATHOM · ${where}`,
     grid,
@@ -37,8 +47,8 @@ function shareText(dive: Dive, score: number, results: RoundResult[]): string {
   ].join('\n')
 }
 
-export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive }: Props) {
-  const [phase, setPhase] = useState<Phase>('intro')
+export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndless, onArchive, onPacks }: Props) {
+  const [phase, setPhase] = useState<Phase>('preview')
   const [round, setRound] = useState(0)
   const [results, setResults] = useState<RoundResult[]>([])
   const [input, setInput] = useState('')
@@ -58,6 +68,8 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
   const total = dive.prompts.length
   const score = results.reduce((sum, r) => sum + r.score, 0)
   const metres = score * METRES_PER_POINT
+  const band = bandFor(score)
+  const current = results[round]
 
   useEffect(() => {
     if (!deadline) return
@@ -81,6 +93,7 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
         score: 0,
         msLeft: 0,
       })
+      playSound('miss', !sound)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, deadline, phase])
@@ -104,11 +117,11 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
 
-  const begin = () => {
-    setPhase('preview')
+  useEffect(() => {
+    // first look at the prompt starts on mount, like the original
     setNow(Date.now())
     setDeadline(Date.now() + PREVIEW_MS)
-  }
+  }, [])
 
   function pushResult(result: RoundResult) {
     setResults((prev) => (prev.length > round ? prev : [...prev, result]))
@@ -126,6 +139,7 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
 
     if (verdict.kind === 'miss') {
       setRejected(trimmed)
+      playSound('miss', !sound)
       return
     }
     if (verdict.kind === 'correct') {
@@ -135,6 +149,7 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
       inputRef.current?.focus()
       return
     }
+    playSound('hit', !sound)
     pushResult({
       promptId: prompt.id,
       promptText: prompt.text,
@@ -163,6 +178,7 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
         })
       }
       setPhase('done')
+      playSound('win', !sound)
       return
     }
     setRound(next)
@@ -187,220 +203,188 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
 
   const remaining = deadline ? Math.max(0, deadline - now) : 0
   const seconds = Math.ceil(remaining / 1000)
-  const current = results[round]
-  const band = bandFor(score)
+  const windowMs = phase === 'preview' ? PREVIEW_MS : ANSWER_MS
+  const frac = Math.max(0, Math.min(1, remaining / windowMs))
+  const urgent = phase === 'answering' && seconds <= 5
+
+  const where =
+    dive.mode === 'endless'
+      ? `ENDLESS #${dive.diveNumber}`
+      : dive.mode === 'archive'
+        ? `PRACTICE · #${dive.dayNumber}`
+        : dive.mode === 'pack'
+          ? dive.packName ?? 'PACK'
+          : `DIVE #${dive.dayNumber}`
 
   return (
-    <div className="dive-shell">
-      <header className="dive-top">
-        <button className="wordmark small" onClick={onHome}>
-          FATHOM
-        </button>
-        <div className="dive-meta">
-          <span className="label">
-            {dive.mode === 'endless' ? `endless #${dive.diveNumber}` : `dive #${dive.dayNumber}`}
+    <div className="stage dive">
+      <Scene mode="under" depth={score / MAX_DAY_SCORE} />
+
+      <header className="hud">
+        <div className="hud-box">
+          <span className="hud-label">DEPTH</span>
+          <span className="hud-value">
+            {metres.toLocaleString()}
+            <i>m</i>
           </span>
-          <span className="label dim">{prettyDate(dive.date)}</span>
         </div>
-        <div className="dive-numbers">
-          <span className="label">
-            score <b>{score}</b>
+
+        <div className="hud-middle">
+          <div className="pips" aria-label={`Prompt ${Math.min(round + 1, total)} of ${total}`}>
+            {dive.prompts.map((p, i) => {
+              const done = results[i]
+              return (
+                <span
+                  key={p.id}
+                  className={`pip ${done ? 'done' : ''} ${i === round && phase !== 'done' ? 'active' : ''} ${done && !done.tier ? 'missed' : ''}`}
+                  style={done?.tier ? { background: TIERS[done.tier].color } : undefined}
+                />
+              )
+            })}
+          </div>
+          <span className="hud-progress">
+            PROMPT {Math.min(round + 1, total)} OF {total}
           </span>
-          <span className="label">
-            depth <b>{metres.toLocaleString()}m</b>
-          </span>
+        </div>
+
+        <div className="hud-box right">
+          <span className="hud-label">SCORE</span>
+          <span className="hud-value">{score}</span>
         </div>
       </header>
 
-      <div className="pips" aria-label={`Prompt ${Math.min(round + 1, total)} of ${total}`}>
-        {dive.prompts.map((p, i) => {
-          const done = results[i]
-          return (
-            <span
-              key={p.id}
-              className={`pip ${done ? 'done' : ''} ${i === round && phase !== 'done' ? 'active' : ''} ${done && !done.tier ? 'missed' : ''}`}
-              style={done?.tier ? { background: TIERS[done.tier].color } : undefined}
-            />
-          )
-        })}
+      <div className="stage-tools">
+        <button className="icon-btn" onClick={onHome} aria-label="Leave the dive">
+          ◀
+        </button>
       </div>
 
-      <main className="stage">
-        {phase === 'intro' && (
-          <section className="panel intro-panel">
-            <p className="label accent">
-              {dive.mode === 'endless' ? 'the endless dive' : dive.mode === 'archive' ? 'practice run' : "today's dive"}
+      <p className="dive-where">
+        {where} · {prettyDate(dive.date)}
+      </p>
+
+      {(phase === 'preview' || phase === 'answering') && (
+        <>
+          <section className="prompt-card" key={prompt.id}>
+            <p className="prompt-kicker">
+              PROMPT {round + 1} OF {total}
             </p>
-            <h1 className="display">
-              {dive.mode === 'endless' ? 'Dive again.' : dive.mode === 'archive' ? 'Back down.' : 'Seven prompts. One dive.'}
-            </h1>
-            <p className="lede">
-              Name one thing for each prompt. The rarer your answer, the further you sink. Common answers keep
-              you near the surface.
-            </p>
-            <ul className="rules">
-              <li>
-                <b>{total} prompts</b> · 25 seconds each · one answer per prompt
-              </li>
-              <li>
-                Rare answers score <b>up to 100</b>. Obvious ones float.
-              </li>
-              <li>
-                Every point sinks you <b>10 metres</b>. 700 is the trench floor.
-              </li>
-              <li>No ads, no unlock, no account. This one is just free.</li>
-            </ul>
-            {dive.mode === 'archive' && (
-              <p className="practice-note">
-                practice run · this cannot change a daily score or your streak
-              </p>
-            )}
-            <button className="btn primary big" onClick={begin}>
-              ▼ BEGIN DESCENT ▼
-            </button>
-            <p className="fineprint">the clock starts after a three-second look at the prompt</p>
+            <h1 className="prompt-text">{prompt.text}</h1>
+            <p className="prompt-hint">▼ rarer answers sink deeper ▼</p>
           </section>
-        )}
 
-        {(phase === 'preview' || phase === 'answering') && prompt && (
-          <section className="panel play-panel">
-            <div className="play-top">
-              <span className="label">
-                prompt {round + 1} / {total}
-              </span>
-              <span className={`clock ${phase === 'answering' && seconds <= 5 ? 'urgent' : ''}`}>
-                {phase === 'preview' ? '—' : seconds}
-                <i>{phase === 'preview' ? '' : 's'}</i>
-              </span>
-            </div>
-
-            <div className="timer">
-              <div
-                className="timer-fill"
-                style={{
-                  width:
-                    phase === 'preview'
-                      ? `${Math.max(0, (remaining / PREVIEW_MS) * 100)}%`
-                      : `${Math.max(0, (remaining / ANSWER_MS) * 100)}%`,
-                }}
-              />
-            </div>
-
-            <h2 className="prompt">{prompt.text}</h2>
-
-            {phase === 'preview' ? (
-              <p className="preview-note">
-                descending · the clock starts in <b>{Math.max(1, seconds)}</b>
-              </p>
-            ) : (
-              <form
-                className="answer-form"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  submit(input)
-                }}
-              >
-                <input
-                  ref={inputRef}
-                  className="answer-input"
-                  value={input}
-                  onChange={(e) => {
-                    setInput(e.target.value)
-                    if (rejected) setRejected(null)
-                    if (correction) setCorrection(null)
-                  }}
-                  placeholder="type one thing…"
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  maxLength={80}
-                  aria-label="Your answer"
+          <form
+            className="dock"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit(input)
+            }}
+          >
+            <div className={`dial ${urgent ? 'urgent' : ''}`} aria-hidden="true">
+              <svg viewBox="0 0 48 48">
+                <circle className="dial-track" cx="24" cy="24" r={DIAL_R} />
+                <circle
+                  className="dial-ring"
+                  cx="24"
+                  cy="24"
+                  r={DIAL_R}
+                  strokeDasharray={DIAL_C}
+                  strokeDashoffset={DIAL_C * (1 - frac)}
                 />
-                <button className="btn primary" type="submit" disabled={!input.trim()}>
-                  DIVE
-                </button>
-              </form>
-            )}
+              </svg>
+              <span>{phase === 'preview' ? '—' : seconds}</span>
+            </div>
 
-            {rejected && (
-              <p className="reject">
-                “{rejected}” — no echo. try again. <span className="dim">the clock keeps running.</span>
-              </p>
-            )}
-            {correction && (
-              <p className="correct">
-                did you mean <b>{correction}</b>? <span className="dim">press DIVE again to send it.</span>
-              </p>
-            )}
+            <div className="dock-main">
+              <input
+                ref={inputRef}
+                className="answer-input"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value)
+                  if (rejected) setRejected(null)
+                  if (correction) setCorrection(null)
+                }}
+                placeholder={phase === 'preview' ? 'get ready…' : 'type one answer…'}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                maxLength={80}
+                disabled={phase === 'preview'}
+                aria-label="Your answer"
+              />
+              <div className="dock-bar" aria-hidden="true">
+                <i style={{ width: `${frac * 100}%` }} />
+              </div>
+              {rejected && (
+                <p className="dock-error">
+                  “{rejected}” — no echo. try another. <span>the clock is running.</span>
+                </p>
+              )}
+              {correction && (
+                <p className="dock-note">
+                  did you mean <b>{correction}</b>? send it again.
+                </p>
+              )}
+            </div>
 
-            <p className="fineprint">
-              plurals count as one. so do other names for the same thing. a near-miss gets a suggestion.
+            <button className="dive-btn" type="submit" disabled={phase === 'preview' || !input.trim()}>
+              DIVE
+            </button>
+          </form>
+
+          {phase === 'preview' && (
+            <p className="preview-hint">
+              look at it · the clock starts in <b>{Math.max(1, seconds)}</b>
             </p>
-          </section>
-        )}
+          )}
+        </>
+      )}
 
-        {phase === 'feedback' && current && prompt && (
-          <section className="panel feedback-panel">
-            <p className="label">prompt {round + 1} / {total}</p>
-            <h2 className="prompt small">{prompt.text}</h2>
-
-            {current.tier ? (
-              <div className={`verdict tier-${current.tier}`}>
-                <span className="verdict-emoji">{TIERS[current.tier].emoji}</span>
-                <div>
-                  <p className="verdict-name">{TIERS[current.tier].name}</p>
-                  <p className="verdict-blurb">{TIERS[current.tier].blurb}</p>
-                </div>
-                <span className="verdict-score">+{current.score}</span>
-              </div>
-            ) : (
-              <div className="verdict tier-miss">
-                <span className="verdict-emoji">⬛</span>
-                <div>
-                  <p className="verdict-name">No echo</p>
-                  <p className="verdict-blurb">Nothing surfaced. The clock took it.</p>
-                </div>
-                <span className="verdict-score">+0</span>
-              </div>
-            )}
-
+      {phase === 'feedback' && current && (
+        <section className="verdict-layer">
+          <div className={`verdict-body tier-${current.tier ?? 'miss'}`}>
+            <p className="verdict-word">{current.tier ? TIERS[current.tier].name : 'NOTHING LANDED'}</p>
+            <p className="verdict-points">+{current.score} PTS</p>
+            <p className="verdict-sub">
+              {current.tier ? TIERS[current.tier].blurb : 'the clock beat you to it.'}
+            </p>
             {current.tier && (
-              <p className="your-answer">
+              <p className="verdict-answer">
                 you said <b>{current.answer}</b>
                 {current.raw && current.raw.toLowerCase() !== current.answer.toLowerCase() && (
-                  <span className="dim"> (from “{current.raw}”)</span>
+                  <span> (from “{current.raw}”)</span>
                 )}
               </p>
             )}
+          </div>
+          <button className="next-btn" onClick={advance}>
+            {round + 1 >= total ? 'SURFACE ▲' : 'DESCEND ▼'}
+          </button>
+        </section>
+      )}
 
-            <div className="feedback-foot">
-              <span className="label">
-                depth <b>{metres.toLocaleString()}m</b>
-              </span>
-              <button className="btn primary" onClick={advance}>
-                {round + 1 >= total ? 'SURFACE ▲' : 'DESCEND ▼'}
-              </button>
-            </div>
-          </section>
-        )}
-
-        {phase === 'done' && (
-          <section className="panel done-panel">
-            <p className="label accent">
+      {phase === 'done' && (
+        <section className="done-layer">
+          <div className="done-card">
+            <p className="kicker">
               {dive.mode === 'endless'
-                ? `∞ dive #${dive.diveNumber} complete`
+                ? `∞ ENDLESS #${dive.diveNumber} COMPLETE`
                 : dive.mode === 'archive'
-                  ? `practice · dive #${dive.dayNumber}`
-                  : `dive #${dive.dayNumber} complete`}
+                  ? `PRACTICE · DIVE #${dive.dayNumber}`
+                  : dive.mode === 'pack'
+                    ? `${dive.packName} · COMPLETE`
+                    : `DIVE #${dive.dayNumber} COMPLETE`}
             </p>
-            <div className="final-score">
-              <span className="final-number">{score}</span>
-              <span className="final-of">/ {MAX_DAY_SCORE}</span>
-            </div>
-            <p className="final-depth">{metres.toLocaleString()} metres</p>
-            <p className={`final-band tier-${band.tier}`}>{band.verdict}</p>
 
-            <div className="grid-share" aria-hidden="true">
+            <div className="done-score">
+              {score}
+              <i>/ {MAX_DAY_SCORE}</i>
+            </div>
+            <p className="done-depth">{metres.toLocaleString()} METRES DOWN</p>
+            <p className={`done-band tier-${band.tier}`}>{band.verdict}</p>
+
+            <div className="share-grid" aria-hidden="true">
               {results.map((r, i) => (
                 <span key={i}>{r.tier ? TIERS[r.tier].emoji : '⬛'}</span>
               ))}
@@ -419,31 +403,38 @@ export default function DiveView({ dive, onFinish, onHome, onEndless, onArchive 
               ))}
             </ul>
 
-            <div className="row-actions spread">
+            <div className="done-actions">
               <button className="btn primary" onClick={share}>
                 {copied ? 'COPIED ✓' : 'COPY RESULT'}
               </button>
-              <div className="row-actions">
-                <button className="btn" onClick={onEndless}>
-                  ∞ DIVE AGAIN
+              <button className="btn" onClick={onEndless}>
+                ∞ DIVE AGAIN
+              </button>
+              {dive.mode === 'pack' ? (
+                <button className="btn ghost" onClick={onPacks}>
+                  MORE PACKS
                 </button>
+              ) : (
                 <button className="btn ghost" onClick={onArchive}>
                   ⟲ ARCHIVE
                 </button>
-                <button className="btn ghost" onClick={onHome}>
-                  SURFACE ▲
-                </button>
-              </div>
+              )}
+              <button className="btn ghost" onClick={onHome}>
+                HUB ▲
+              </button>
             </div>
-            {dive.mode === 'endless' && <p className="fineprint">no purchase, no limit. dive as often as you want.</p>}
+
             {dive.mode === 'archive' && (
               <p className="fineprint">not counted · your daily record and streak are untouched.</p>
             )}
-          </section>
-        )}
-      </main>
+            {dive.mode === 'endless' && <p className="fineprint">no purchase, no limit. dive as often as you want.</p>}
+            {dive.mode === 'pack' && <p className="fineprint">packs are free here. all of them, always.</p>}
+          </div>
+          <Buddy id={buddy} size={54} className="done-buddy" />
+        </section>
+      )}
 
-      <DepthGauge score={score} />
+      <DepthRail score={score} />
     </div>
   )
 }
