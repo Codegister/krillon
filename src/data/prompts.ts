@@ -1,6 +1,8 @@
 import type { TierId } from '../lib/tiers'
 import { TIER_ORDER } from '../lib/tiers'
-import { normalize } from '../lib/answers'
+import { normalize, singular } from '../lib/answers'
+import type { DeepAnswers } from './deep-types'
+import { DEEP_CUTS } from './deep-cuts'
 import type { Prompt } from './types'
 import { PROMPTS_1 } from './prompts-1'
 import { PROMPTS_2 } from './prompts-2'
@@ -90,6 +92,39 @@ const SKIP_CHILD_TWISTS = new Set(['animal', 'bird', 'fish', 'reptile', 'amphibi
 
 const byId = new Map(RAW_PROMPTS.map((prompt) => [prompt.id, prompt]))
 
+/** Attach the category lexicon's deep cuts, dropping anything the hand-written
+ * tiers already accept (including singular and plural forms). */
+function withDeepCuts(prompt: Prompt): Prompt {
+  const deep = DEEP_CUTS[prompt.id]
+  if (!deep) return prompt
+
+  const listed = new Set<string>()
+  for (const tier of TIER_ORDER) {
+    for (const raw of prompt.answers[tier] ?? []) {
+      for (const alias of raw.split('|')) {
+        const key = normalize(alias)
+        if (!key) continue
+        listed.add(key)
+        listed.add(singular(key))
+      }
+    }
+  }
+
+  const cleaned: DeepAnswers = {}
+  const seen = new Set<string>()
+  for (const tier of ['schooler', 'rare', 'deepcut'] as const) {
+    const words: string[] = []
+    for (const word of deep[tier] ?? []) {
+      const key = normalize(word)
+      if (!key || seen.has(key) || listed.has(key) || listed.has(singular(key))) continue
+      seen.add(key)
+      words.push(word)
+    }
+    if (words.length) cleaned[tier] = words
+  }
+  return { ...prompt, deep: cleaned }
+}
+
 function unionPrompt(base: Prompt, children: Prompt[]): Prompt {
   const answers: Record<TierId, string[]> = {
     plankton: [],
@@ -151,7 +186,7 @@ export const BASE_PROMPTS: Prompt[] = RAW_PROMPTS.map((prompt) => {
     prompt,
     children.map((id) => byId.get(id)).filter((child): child is Prompt => Boolean(child)),
   )
-})
+}).map(withDeepCuts)
 
 /** Everything the dive can draw: the hand-written prompts plus the letter
  * variants generated from their lists. */

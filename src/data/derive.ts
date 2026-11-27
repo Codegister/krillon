@@ -1,4 +1,5 @@
 import type { Prompt } from './types'
+import type { DeepAnswers } from './deep-types'
 import { normalize } from '../lib/answers'
 import { TIER_ORDER } from '../lib/tiers'
 import { spreadPrompt } from './compact'
@@ -54,6 +55,7 @@ export function derivedPrompts(base: Prompt[]): Prompt[] {
   for (const prompt of base) {
     const noun = NOUNS[prompt.id] ?? prompt.text.replace(/^Name /, '')
     if (!SKIP_START.has(prompt.id)) {
+      const deepGroups = groupDeep(prompt, (key) => key.match(/^[a-z]/)?.[0], () => true)
       for (const [letter, answers] of groupBy(prompt, (key) => key.match(/^[a-z]/)?.[0], () => true)) {
         if (answers.length < MIN_PER_LETTER) continue
         derived.push({
@@ -62,6 +64,7 @@ export function derivedPrompts(base: Prompt[]): Prompt[] {
             `Name ${noun} starting with ${letter.toUpperCase()}`,
             answers,
           ),
+          deep: deepGroups.get(letter),
           sourceId: prompt.id,
         })
       }
@@ -74,6 +77,11 @@ export function derivedPrompts(base: Prompt[]): Prompt[] {
       // one-word answers; otherwise a right answer like “gall bladder” looks
       // like it should count but cannot be matched to a single last letter.
       if (allAnswers.length >= 20 && singleAnswers.length / allAnswers.length >= 0.8) {
+        const deepGroups = groupDeep(
+          prompt,
+          (key) => key.replace(/[^a-z]/g, '').slice(-1),
+          single,
+        )
         for (const [letter, answers] of groupBy(
           prompt,
           (key) => key.replace(/[^a-z]/g, '').slice(-1),
@@ -86,6 +94,7 @@ export function derivedPrompts(base: Prompt[]): Prompt[] {
               `Name ${noun} ending in ${letter.toUpperCase()}`,
               answers,
             ),
+            deep: deepGroups.get(letter),
             sourceId: prompt.id,
           })
         }
@@ -115,4 +124,27 @@ function groupBy(
     }
   }
   return new Map([...groups.entries()].sort())
+}
+
+/** Group a prompt's deep cuts by the same letter rule as its listed answers,
+ * keeping each word in the tier the lexicon assigned it. */
+function groupDeep(
+  prompt: Prompt,
+  letterOf: (normalized: string) => string | undefined,
+  include: (answer: string) => boolean,
+): Map<string, DeepAnswers> {
+  const groups = new Map<string, DeepAnswers>()
+  for (const tier of ['schooler', 'rare', 'deepcut'] as const) {
+    for (const answer of prompt.deep?.[tier] ?? []) {
+      if (!include(answer)) continue
+      const letter = letterOf(normalize(answer))
+      if (!letter) continue
+      const group = groups.get(letter) ?? {}
+      const list = group[tier] ?? []
+      list.push(answer)
+      group[tier] = list
+      groups.set(letter, group)
+    }
+  }
+  return groups
 }

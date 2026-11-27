@@ -7,6 +7,7 @@ import { PROMPTS } from '../data/prompts'
 import { TIER_ORDER } from './tiers'
 import { buildIndex, normalize } from './answers'
 
+const DEEP_TIERS = ['schooler', 'rare', 'deepcut'] as const
 const problems: string[] = []
 const seenIds = new Set<string>()
 const seenTexts = new Set<string>()
@@ -45,6 +46,29 @@ for (const prompt of PROMPTS) {
     }
   }
 
+  // Category deep cuts are extra accepted answers, not hand-written tiers.
+  // They must not steal a listed answer's key or appear in two tiers.
+  for (const tier of DEEP_TIERS) {
+    for (const raw of prompt.deep?.[tier] ?? []) {
+      if (raw.trim() !== raw || !raw.trim()) {
+        problems.push(`suspicious deep cut: ${prompt.id}/${tier} "${raw}"`)
+      }
+      const key = normalize(raw)
+      if (!key) {
+        problems.push(`empty deep cut: ${prompt.id}/${tier} "${raw}"`)
+        continue
+      }
+      const previous = owner.get(key)
+      if (previous) {
+        problems.push(
+          `deep cut collides with listed answer: ${prompt.id} "${key}" (${previous.tier}/${previous.display}, ${tier}/${raw})`,
+        )
+      } else {
+        owner.set(key, { tier, display: raw })
+      }
+    }
+  }
+
   const gems = prompt.answers.pearl ?? []
   if (gems.length !== 1) problems.push(`expected exactly one gem: ${prompt.id} has ${gems.length}`)
   else {
@@ -60,8 +84,14 @@ const totalAnswers = PROMPTS.reduce(
   (sum, p) => sum + TIER_ORDER.reduce((n, t) => n + (p.answers[t]?.length ?? 0), 0),
   0,
 )
+const totalDeep = PROMPTS.reduce(
+  (sum, p) => sum + DEEP_TIERS.reduce((n, t) => n + (p.deep?.[t]?.length ?? 0), 0),
+  0,
+)
 
-console.log(`${PROMPTS.length} prompts · ${totalAnswers} answers · ${problems.length} problems`)
+console.log(
+  `${PROMPTS.length} prompts · ${totalAnswers} listed · ${totalDeep} deep cuts · ${problems.length} problems`,
+)
 if (problems.length) {
   for (const problem of problems) console.error('  ✗', problem)
   throw new Error(`${problems.length} answer bank problems`)

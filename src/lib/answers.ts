@@ -206,6 +206,26 @@ export function buildIndex(prompt: Prompt): Index {
   }
 
   /*
+   * Category deep cuts are indexed after the curated tiers, so a listed answer
+   * always keeps the tier the hand-written bank gave it. A deep cut also
+   * answers its singular/plural form, just like a listed answer.
+   */
+  for (const [tier, list] of Object.entries(prompt.deep ?? {}) as [TierId, string[]][]) {
+    for (const raw of list) {
+      const aliases = raw.split('|').map((a) => a.trim()).filter(Boolean)
+      const display = aliases[0]
+      const entry: Entry = { tier, display }
+      for (const alias of aliases) {
+        const base = normalize(alias)
+        if (!base) continue
+        addKey(base, entry)
+        const trimmed = singular(base)
+        if (trimmed !== base) addKey(trimmed, entry)
+      }
+    }
+  }
+
+  /*
    * Meaning aliases are prompt-local. "java" can stand in for coffee this
    * round, but it is never added as a real key, and it never displaces an
    * answer or alias that the prompt already accepts (those keep their tier).

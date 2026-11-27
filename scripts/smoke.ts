@@ -174,11 +174,29 @@ check('an A-ending country is accepted', judge(endsAIndex, 'canada').kind === 'h
 check('a non-A-ending country is not', judge(endsAIndex, 'france').kind === 'miss')
 
 const tools = PROMPTS.find((p) => p.id === 'tool')!
-const spoon = judge(buildIndex(tools), 'spoon')
+const toolsIndex = buildIndex(tools)
+const spoon = judge(toolsIndex, 'spoon')
 check(
   'out-of-the-box spoon counts as a tool',
   spoon.kind === 'hit' && spoon.tier === 'tooclever',
   spoon,
+)
+const chisel = judge(toolsIndex, 'drove chisel')
+check(
+  'an unlisted tool from the deep lexicon is a deep cut',
+  chisel.kind === 'hit' && chisel.tier === 'deepcut',
+  chisel,
+)
+const hammer = judge(toolsIndex, 'hammer')
+check(
+  'a curated answer keeps its curated tier over the deep lexicon',
+  hammer.kind === 'hit' && hammer.tier === 'plankton',
+  hammer,
+)
+const hotDrink = PROMPTS.find((p) => p.id === 'hot-drink')!
+check(
+  'deep cuts stay prompt-local',
+  judge(buildIndex(hotDrink), 'drove chisel').kind === 'miss',
 )
 
 check(
@@ -194,6 +212,22 @@ check(
 const animalIndex = buildIndex(PROMPTS.find((p) => p.id === 'animal')!)
 check('a big-cat answer counts for the broad animal prompt', judge(animalIndex, 'caracal').kind === 'hit')
 check('a mustelid answer counts for the broad animal prompt', judge(animalIndex, 'tayra').kind === 'hit')
+const pocketMouse = judge(animalIndex, 'silky pocket mouse')
+check(
+  'an unlisted animal species is a deep cut',
+  pocketMouse.kind === 'hit' && pocketMouse.tier === 'deepcut',
+  pocketMouse,
+)
+const letterAnimalS = PROMPTS.find((p) => p.id === 'letter-animal-s')!
+const deepAnimalS = judge(buildIndex(letterAnimalS), 'silky pocket mouse')
+check('a deep cut respects a letter variant', deepAnimalS.kind === 'hit', deepAnimalS)
+const language = PROMPTS.find((p) => p.id === 'language')!
+const yiddish = judge(buildIndex(language), 'yiddish')
+check(
+  'an unlisted natural language is a deep cut',
+  yiddish.kind === 'hit' && yiddish.tier === 'deepcut',
+  yiddish,
+)
 check(
   'child joke answers are not copied into the parent bank',
   !Object.values(PROMPTS.find((p) => p.id === 'animal')!.answers)
