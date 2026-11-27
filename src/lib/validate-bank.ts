@@ -1,6 +1,6 @@
 /**
- * Integrity check for the answer bank: unique prompt ids, no answer listed in
- * two tiers, no empty tiers, exactly one reachable gem per prompt.
+ * Integrity check for the answer bank: unique prompt ids and texts, no answer
+ * listed in two tiers, no empty tiers, exactly one reachable gem per prompt.
  * Run: npx esbuild src/lib/validate-bank.ts --bundle --platform=node --format=cjs --outfile=/tmp/vb.cjs && node /tmp/vb.cjs
  */
 import { PROMPTS } from '../data/prompts'
@@ -9,10 +9,14 @@ import { buildIndex, normalize } from './answers'
 
 const problems: string[] = []
 const seenIds = new Set<string>()
+const seenTexts = new Set<string>()
 
 for (const prompt of PROMPTS) {
   if (seenIds.has(prompt.id)) problems.push(`duplicate prompt id: ${prompt.id}`)
   seenIds.add(prompt.id)
+  const textKey = normalize(prompt.text)
+  if (seenTexts.has(textKey)) problems.push(`duplicate prompt text: ${prompt.id} "${prompt.text}"`)
+  seenTexts.add(textKey)
 
   // A key may repeat across aliases of the same answer ("glühwein" | "gluhwein");
   // only a key claimed by two different tiers is a real conflict.

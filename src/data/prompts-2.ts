@@ -3,18 +3,6 @@ import type { Prompt } from './types'
 /** Part 2 of the prompt bank. Aliases are separated by "|". */
 export const PROMPTS_2: Prompt[] = [
   {
-    id: 'instrument',
-    text: 'Name a musical instrument',
-    answers: {
-      plankton: ['guitar', 'piano', 'drums', 'violin', 'flute'],
-      tooclever: ['ukulele'],
-      schooler: ['bass', 'cello', 'saxophone', 'trumpet', 'clarinet', 'trombone', 'keyboard', 'banjo', 'harp', 'harmonica', 'oboe', 'tuba'],
-      rare: ['bassoon', 'viola', 'french horn', 'mandolin', 'sitar', 'accordion', 'xylophone', 'marimba', 'harpsichord', 'lute', 'kazoo', 'bongo'],
-      deepcut: ['theremin', 'hurdy-gurdy', 'contrabassoon', 'glass harmonica', 'crumhorn', 'shakuhachi', 'kalimba', 'mbira', 'didgeridoo'],
-      pearl: ['ondes martenot'],
-    },
-  },
-  {
     id: 'city-city',
     text: 'Name a city with the word “City” in its name',
     answers: {

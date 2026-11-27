@@ -31,7 +31,7 @@ export const PROMPTS_7: Prompt[] = [
     pearl: 'chess boxing',
   }),
 
-  makePrompt('musical-instrument', 'Name a musical instrument', {
+  makePrompt('instrument', 'Name a musical instrument', {
     plankton:
       'piano; guitar; drums; violin; flute; trumpet; saxophone; cello; clarinet; bass guitar|bass',
     tooclever:
