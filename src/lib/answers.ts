@@ -131,6 +131,55 @@ export interface Index {
   soft: Map<string, Entry>
   /** longest key, used to skip hopeless comparisons */
   longest: number
+  /** the dinosaur prompt accepts plausible genus names it has not listed */
+  dinosaur: boolean
+}
+
+/*
+ * "Name a dinosaur" is the one prompt where players can produce a real genus
+ * that no hand-written list will contain. These endings cover the great
+ * majority of published dinosaur names, so a niche answer such as
+ * "nigersaurus" (or a genus added after this bank was written) still scores.
+ */
+const DINOSAUR_SUFFIXES = [
+  'saurus',
+  'raptor',
+  'ceratops',
+  'dactyl',
+  'pteryx',
+  'mimus',
+  'suchus',
+  'venator',
+  'titan',
+  'pelta',
+  'gnathus',
+  'rhynchus',
+  'cephale',
+  'lophus',
+  'spondylus',
+  'don',
+  'ornis',
+  'avis',
+  'cheirus',
+  'tops',
+  'ops',
+  'odus',
+  'odon',
+  'dromeus',
+  'onyx',
+  'podos',
+  'urus',
+  'cephalus',
+  'ceras',
+  'pterus',
+  'rhynchos',
+  'sternum',
+  'thorax',
+]
+
+function looksLikeDinosaur(name: string): boolean {
+  if (name.length < 7 || name.includes(' ')) return false
+  return DINOSAUR_SUFFIXES.some((suffix) => name.endsWith(suffix))
 }
 
 export function buildIndex(prompt: Prompt): Index {
@@ -174,7 +223,7 @@ export function buildIndex(prompt: Prompt): Index {
 
   let longest = 0
   for (const k of [...keys.keys(), ...soft.keys()]) longest = Math.max(longest, k.length)
-  return { keys, soft, longest }
+  return { keys, soft, longest, dinosaur: prompt.id === 'dinosaur' }
 }
 
 export type Correction = 'spelling' | 'meaning'
@@ -219,6 +268,12 @@ export function judge(index: Index, raw: string): Verdict {
       corrected: true,
       correction: 'meaning',
     }
+  }
+
+  // A real but unlisted dinosaur genus still counts; there are hundreds of
+  // valid names and no static list will ever hold them all.
+  if (index.dinosaur && looksLikeDinosaur(n)) {
+    return { kind: 'hit', tier: 'deepcut', display: raw.trim(), corrected: false }
   }
 
   // Spelling autocorrect needs something to work with.

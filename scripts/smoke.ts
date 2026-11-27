@@ -103,6 +103,18 @@ const tree = PROMPTS.find((p) => p.id === 'tree')!
 const oakTree = judge(buildIndex(tree), 'oak tree')
 check('the long name for a tree works', oakTree.kind === 'hit' && oakTree.display === 'oak', oakTree)
 
+const dinosaur = PROMPTS.find((p) => p.id === 'dinosaur')!
+const dinoIndex = buildIndex(dinosaur)
+const nigersaurus = judge(dinoIndex, 'nigersaurus')
+check('nigersaurus is accepted', nigersaurus.kind === 'hit' && nigersaurus.display === 'nigersaurus', nigersaurus)
+const unlistedDino = judge(dinoIndex, 'fluffysaurus')
+check(
+  'an unlisted but plausible dinosaur genus is accepted',
+  unlistedDino.kind === 'hit' && unlistedDino.tier === 'deepcut',
+  unlistedDino,
+)
+check('ordinary junk still misses the dinosaur prompt', judge(dinoIndex, 'zzqqxx').kind === 'miss')
+
 const kitchen = PROMPTS.find((p) => p.id === 'kitchen-drawer')!
 const knife = judge(buildIndex(kitchen), 'knife')
 check(

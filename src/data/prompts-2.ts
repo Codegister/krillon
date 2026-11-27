@@ -63,18 +63,6 @@ export const PROMPTS_2: Prompt[] = [
     },
   },
   {
-    id: 'board-game',
-    text: 'Name a board game',
-    answers: {
-      plankton: ['monopoly', 'chess', 'scrabble', 'clue|cluedo', 'risk'],
-      tooclever: ['catan|settlers of catan'],
-      schooler: ['sorry', 'trouble', 'connect four', 'checkers', 'ticket to ride', 'pandemic', 'carcassonne', 'game of life|life', 'yahtzee', 'battleship', 'operation', 'twister', 'pictionary', 'taboo', 'go'],
-      rare: ['agricola', 'puerto rico', 'power grid', 'dominion', 'seven wonders', 'scythe', 'gloomhaven', 'wingspan', 'azul', 'splendor', 'root', 'terraforming mars', 'brass birmingham', 'spirit island'],
-      deepcut: ['twilight struggle', 'through the ages', '18xx', 'advanced squad leader', 'diplomacy', 'junta', 'kremlin', 'cosmic encounter'],
-      pearl: ['food chain magnate'],
-    },
-  },
-  {
     id: 'long-film',
     text: 'Name a movie that is at least two and a half hours long',
     answers: {
