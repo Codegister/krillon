@@ -30,16 +30,15 @@ for (const prompt of PROMPTS) {
       if (raw.trim() !== raw || raw.includes('?') || !display) {
         problems.push(`suspicious answer: ${prompt.id}/${tier} "${raw}"`)
       }
-      for (const alias of aliases) {
-        const key = normalize(alias)
-        if (!key) {
-          problems.push(`empty alias: ${prompt.id}/${tier} "${raw}"`)
-          continue
-        }
+      const keys = new Set(aliases.map((alias) => normalize(alias)).filter(Boolean))
+      if (keys.size === 0) problems.push(`empty alias: ${prompt.id}/${tier} "${raw}"`)
+      for (const key of keys) {
         const previous = owner.get(key)
         if (previous && previous.tier !== tier) {
           problems.push(`answer in two tiers: ${prompt.id} "${key}" (${previous.tier}/${previous.display}, ${tier}/${display})`)
-        } else if (!previous) {
+        } else if (previous) {
+          problems.push(`duplicate answer: ${prompt.id} "${key}" (${previous.display}, ${display})`)
+        } else {
           owner.set(key, { tier, display })
         }
       }

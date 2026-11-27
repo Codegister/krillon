@@ -5,7 +5,7 @@
  */
 import { buildIndex, judge, normalize } from '../src/lib/answers'
 import { PROMPTS } from '../src/data/prompts'
-import { dailyDive, dayNumberFor, endlessDive } from '../src/lib/dive'
+import { PACKS, dailyDive, dayNumberFor, endlessDive } from '../src/lib/dive'
 
 let fails = 0
 function check(name: string, condition: boolean, extra?: unknown) {
@@ -155,6 +155,60 @@ check('same date, same dive', today.prompts.map((p) => p.id).join() === again.pr
 check('next date, different dive', today.prompts.map((p) => p.id).join() !== tomorrow.prompts.map((p) => p.id).join())
 check('day #1 is the epoch', dayNumberFor('2026-08-01') === 1)
 check('endless draws seven', endlessDive(1, 'abc').prompts.length === 7)
+
+check('the bank holds at least 1,000 prompts', PROMPTS.length >= 1000, PROMPTS.length)
+check('prompt ids are unique', new Set(PROMPTS.map((p) => p.id)).size === PROMPTS.length)
+check(
+  'every pack prompt still resolves',
+  PACKS.every((pack) => pack.promptIds.every((id) => PROMPTS.some((p) => p.id === id))),
+)
+
+const letterC = PROMPTS.find((p) => p.id === 'letter-country-c')!
+const letterCIndex = buildIndex(letterC)
+check('a C country is accepted for countries starting with C', judge(letterCIndex, 'canada').kind === 'hit')
+check('a country outside the letter is not', judge(letterCIndex, 'france').kind === 'miss')
+
+const endsA = PROMPTS.find((p) => p.id === 'ends-country-a')!
+const endsAIndex = buildIndex(endsA)
+check('an A-ending country is accepted', judge(endsAIndex, 'canada').kind === 'hit')
+check('a non-A-ending country is not', judge(endsAIndex, 'france').kind === 'miss')
+
+const tools = PROMPTS.find((p) => p.id === 'tool')!
+const spoon = judge(buildIndex(tools), 'spoon')
+check(
+  'out-of-the-box spoon counts as a tool',
+  spoon.kind === 'hit' && spoon.tier === 'tooclever',
+  spoon,
+)
+
+check(
+  'a dive mixes base prompts and at most three variants',
+  today.prompts.filter((p) => p.sourceId).length <= 3,
+  today.prompts.map((p) => p.id),
+)
+check(
+  'a dive never repeats the same source category',
+  new Set(today.prompts.map((p) => p.sourceId ?? p.id)).size === today.prompts.length,
+)
+
+const animalIndex = buildIndex(PROMPTS.find((p) => p.id === 'animal')!)
+check('a big-cat answer counts for the broad animal prompt', judge(animalIndex, 'caracal').kind === 'hit')
+check('a mustelid answer counts for the broad animal prompt', judge(animalIndex, 'tayra').kind === 'hit')
+check(
+  'child joke answers are not copied into the parent bank',
+  !Object.values(PROMPTS.find((p) => p.id === 'animal')!.answers)
+    .flat()
+    .some((answer) => answer.includes('loan shark')),
+)
+
+const fishIndex = buildIndex(PROMPTS.find((p) => p.id === 'fish')!)
+check('a shark counts for the broad fish prompt', judge(fishIndex, 'goblin shark').kind === 'hit')
+
+const fruitIndex = buildIndex(PROMPTS.find((p) => p.id === 'fruit')!)
+check('a tropical-fruit alias counts for the broad fruit prompt', judge(fruitIndex, 'pitaya').kind === 'hit')
+
+const vegetableIndex = buildIndex(PROMPTS.find((p) => p.id === 'vegetable')!)
+check('a leafy-green counts for the broad vegetable prompt', judge(vegetableIndex, 'mizuna').kind === 'hit')
 
 console.log(fails === 0 ? '\nall smoke checks passed' : `\n${fails} failures`)
 if (fails > 0) throw new Error('smoke checks failed')

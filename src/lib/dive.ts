@@ -58,8 +58,30 @@ function shuffle<T>(items: T[], seed: number): T[] {
   return pool
 }
 
+/**
+ * A dive should feel like seven different subjects, not seven letter variants.
+ * At most three generated variants are allowed, and never two from the same
+ * hand-written prompt ("countries starting with C" and "countries ending in A"
+ * do not share a dive). There are always enough base prompts to fill the rest.
+ */
+const MAX_DERIVED_PER_DIVE = 3
+
 function drawPrompts(seed: number): Prompt[] {
-  return shuffle(PROMPTS, seed).slice(0, ROUNDS_PER_DAY)
+  const pool = shuffle(PROMPTS, seed)
+  const picked: Prompt[] = []
+  const sources = new Set<string>()
+  let derived = 0
+
+  for (const prompt of pool) {
+    const source = prompt.sourceId ?? prompt.id
+    if (sources.has(source)) continue
+    if (prompt.sourceId && derived >= MAX_DERIVED_PER_DIVE) continue
+    picked.push(prompt)
+    sources.add(source)
+    if (prompt.sourceId) derived++
+    if (picked.length === ROUNDS_PER_DAY) break
+  }
+  return picked
 }
 
 export type DiveMode = 'daily' | 'endless' | 'archive' | 'pack'

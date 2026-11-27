@@ -62,7 +62,8 @@ export const PROMPTS_7: Prompt[] = [
   makePrompt('tool', 'Name a tool', {
     plankton:
       'hammer; screwdriver; wrench|spanner; pliers; saw; drill; tape measure|measuring tape; level; knife; scissors',
-    tooclever: 'chisel; plane; file; rasp; vise|vice; clamp; crowbar|pry bar; sledgehammer; mallet; awl',
+    tooclever:
+      'chisel; plane; file; rasp; vise|vice; clamp; crowbar|pry bar; sledgehammer; mallet; awl; spoon; fork',
     schooler:
       "allen wrench|hex key; socket wrench; ratchet; torque wrench; pipe wrench; adjustable wrench|crescent wrench; monkey wrench; needle-nose pliers|needle nose pliers; lineman's pliers; slip-joint pliers; locking pliers|vise grips; wire strippers; wire cutters; bolt cutters; hacksaw; coping saw; jigsaw; circular saw; reciprocating saw|sawzall; chainsaw; miter saw; table saw; bandsaw; scroll saw; hand saw; backsaw; dovetail saw; tenon saw; block plane; jack plane; smoothing plane; spokeshave; drawknife; gouge; brace and bit; hand drill; hammer drill; impact driver; rotary hammer; nail gun; staple gun; glue gun; soldering iron; blowtorch|torch; heat gun; multimeter; stud finder; laser level; plumb bob; chalk line; square; combination square; speed square; try square; calipers; micrometer; feeler gauge; tap and die; reamer; countersink; hole saw; hole punch; center punch; nail set; wrecking bar",
     rare:

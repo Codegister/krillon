@@ -5,4 +5,6 @@ export interface Prompt {
   text: string
   /** Answers in each rarity tier. Use "|" to separate aliases of one answer. */
   answers: Record<TierId, string[]>
+  /** Set on generated letter variants: the hand-written prompt they came from. */
+  sourceId?: string
 }
