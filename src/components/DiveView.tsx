@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { buildIndex, judge } from '../lib/answers'
+import { buildIndex, judge, normalize } from '../lib/answers'
 import type { Dive } from '../lib/dive'
 import { prettyDate } from '../lib/dive'
 import { playSound } from '../lib/sfx'
@@ -313,6 +313,8 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
   const [results, setResults] = useState<RoundResult[]>([])
   const [input, setInput] = useState('')
   const [rejected, setRejected] = useState<string | null>(null)
+  /** a corrected answer waiting in the box for the player to send */
+  const [fixed, setFixed] = useState<{ raw: string; display: string; kind: 'spelling' | 'meaning' } | null>(null)
   const [deadline, setDeadline] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [copied, setCopied] = useState(false)
@@ -713,21 +715,45 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     const verdict = judge(index, trimmed)
 
     if (verdict.kind === 'miss') {
+      setFixed(null)
       setRejected(trimmed)
       playSound('miss', !sound)
       return
     }
 
+    /*
+     * Autocorrect belongs in the answer box, not in the score. The original
+     * committed a correction silently; here the accepted word is written back
+     * into the box, the player sees what the game heard, and a second DIVE
+     * sends it. Nothing scores that the player never had a chance to read, and
+     * a loose meaning match is easy to undo.
+     */
+    if (verdict.corrected && normalize(trimmed) !== normalize(verdict.display)) {
+      setInput(verdict.display)
+      setRejected(null)
+      setFixed({ raw: trimmed, display: verdict.display, kind: verdict.correction ?? 'spelling' })
+      requestAnimationFrame(() => {
+        const el = inputRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+      })
+      return
+    }
+
+    // If the box was corrected, the result card still credits what was typed.
+    const fixedFrom = fixed && normalize(trimmed) === normalize(fixed.display) ? fixed : null
+
     startDescent({
       promptId: prompt.id,
       promptText: prompt.text,
-      raw: trimmed,
+      raw: fixedFrom ? fixedFrom.raw : trimmed,
       answer: verdict.display,
       tier: verdict.tier,
       score: TIERS[verdict.tier].score,
       msLeft: deadline ? Math.max(0, deadline - Date.now()) : 0,
-      corrected: verdict.corrected,
-      correction: verdict.correction,
+      corrected: Boolean(fixedFrom) || verdict.corrected,
+      correction: fixedFrom ? fixedFrom.kind : verdict.correction,
     })
   }
 
@@ -761,6 +787,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     setRound(next)
     setInput('')
     setRejected(null)
+    setFixed(null)
     setDescent(null)
     setLines([])
     setLanded(null)
@@ -988,6 +1015,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
                 onChange={(e) => {
                   setInput(e.target.value)
                   if (rejected) setRejected(null)
+                  if (fixed) setFixed(null)
                 }}
                 placeholder={phase === 'preview' ? 'get ready…' : 'type one answer…'}
                 autoComplete="off"
@@ -1000,6 +1028,12 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
               <div className="dock-bar" aria-hidden="true">
                 <i style={{ width: `${frac * 100}%` }} />
               </div>
+              {fixed && (
+                <p className="dock-note dock-fixed" role="status" aria-live="polite">
+                  {fixed.kind === 'meaning' ? 'MEANING MATCH' : 'AUTOCORRECTED'} · “{fixed.raw}” → “
+                  {fixed.display}” — press DIVE to send
+                </p>
+              )}
               {rejected && (
                 <p className="dock-error">
                   “{rejected}” — no echo. try another. <span>the clock is running.</span>

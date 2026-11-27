@@ -74,6 +74,43 @@ check('short junk misses', judge(hotIndex, 'zq').kind === 'miss')
 const gem = judge(hotIndex, 'butter tea')
 check('gem scores pearl', gem.kind === 'hit' && gem.tier === 'pearl', gem)
 
+const mic = PROMPTS.find((p) => p.id === 'microphone-device')!
+const micIndex = buildIndex(mic)
+const spyPen = judge(micIndex, 'spy pen')
+check(
+  'the original spy-pen correction is accepted',
+  spyPen.kind === 'hit' &&
+    spyPen.corrected &&
+    spyPen.correction === 'meaning' &&
+    spyPen.display === 'smart pen' &&
+    spyPen.tier === 'deepcut',
+  spyPen,
+)
+const dictaphone = judge(micIndex, 'dictaphone')
+check(
+  'a dictaphone is the voice recorder',
+  dictaphone.kind === 'hit' && dictaphone.display === 'voice recorder',
+  dictaphone,
+)
+const micTypo = judge(micIndex, 'microphne')
+check(
+  'a device typo still fixes by spelling',
+  micTypo.kind === 'hit' && micTypo.correction === 'spelling' && micTypo.display === 'microphone',
+  micTypo,
+)
+
+const tree = PROMPTS.find((p) => p.id === 'tree')!
+const oakTree = judge(buildIndex(tree), 'oak tree')
+check('the long name for a tree works', oakTree.kind === 'hit' && oakTree.display === 'oak', oakTree)
+
+const kitchen = PROMPTS.find((p) => p.id === 'kitchen-drawer')!
+const knife = judge(buildIndex(kitchen), 'knife')
+check(
+  'an irregular plural is understood',
+  knife.kind === 'hit' && knife.display === 'knives',
+  knife,
+)
+
 const sandwich = PROMPTS.find((p) => p.id === 'sandwich')!
 const jam = judge(buildIndex(sandwich), 'peanut butter and jam')
 check(

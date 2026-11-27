@@ -8,9 +8,10 @@ import type { TierId } from './tiers'
  *  - plurals count as the same answer
  *  - any alias of an answer scores
  *  - an answer a letter or two off an accepted answer (or one of its aliases)
- *    is autocorrected into that answer and scores, exactly as the original does
- *  - a word that means the same thing as an accepted answer scores too, marked
- *    as a meaning match rather than a spelling correction
+ *    is autocorrected into that answer; the dive writes the accepted word back
+ *    into the box so the player can read it before sending
+ *  - a word that means the same thing as an accepted answer is caught too,
+ *    marked as a meaning match rather than a spelling correction
  *  - an answer that is not close to anything is a miss ("no echo"), which costs
  *    time but no points
  *
@@ -249,9 +250,9 @@ export function judge(index: Index, raw: string): Verdict {
     }
   }
 
-  // The original silently accepts the corrected answer and shows its name in
-  // the result, so a near miss like "cofee" scores as coffee rather than
-  // asking the player to send it again.
+  // The original silently accepts the corrected answer. FATHOM still returns
+  // it as a hit, but DiveView writes the accepted word back into the answer
+  // box so a near miss like "cofee" is visible before it is sent again.
   if (best) {
     return {
       kind: 'hit',
