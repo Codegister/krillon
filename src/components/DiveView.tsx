@@ -547,7 +547,7 @@ export default function DiveView({ dive, sound, buddy, onFinish, onHome, onEndle
     const { result, start, end, lines } = descent
     const cfg = DESCENT[result.tier ?? 'miss']
     const reduced = prefersReducedMotion()
-    const duration = reduced ? 1 : cfg.dur
+    const duration = reduced ? 600 : cfg.dur
     const began = performance.now()
     let raf = 0
 
